@@ -480,6 +480,63 @@
   body.dark .m-sheet-item,body.dark .m-status{background:#16263a; color:#E8EDF3; border-color:#22344a;}
   body.dark .m-tile-lab{color:#E8EDF3;}
   body.dark .m-tile-ic{background:#22344a; color:#C9D4E2;}
+
+/* ============================================================
+   DISTRIVIA — Couche "premium" (fluidité & finitions)
+   Additive : n'altère aucun layout, seulement les finitions.
+   ============================================================ */
+
+/* Mouvements doux partout où c'est pertinent */
+button, .btn, input, select, textarea, a, .badge {
+  transition: background-color .18s ease, color .18s ease, border-color .18s ease,
+              box-shadow .22s ease, transform .12s ease, opacity .18s ease;
+}
+
+/* Boutons : relief au survol, appui au clic, état désactivé lisible */
+button:not(:disabled):hover, .btn:not(:disabled):hover { transform: translateY(-1px); }
+button:not(:disabled):active, .btn:not(:disabled):active { transform: translateY(0) scale(.98); }
+button:disabled, .btn:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+
+/* Focus clavier visible — accessibilité (charte : terracotta) */
+button:focus-visible, .btn:focus-visible, a:focus-visible {
+  outline: 2px solid var(--terra); outline-offset: 2px;
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: none; border-color: var(--terra) !important;
+  box-shadow: 0 0 0 3px rgba(200,94,45,.18);
+}
+
+/* Cartes & panneaux : ombre à la marque, élévation douce au survol */
+.panel, .card {
+  transition: box-shadow .25s ease, transform .2s ease;
+}
+.panel:hover, .card:hover { box-shadow: 0 8px 28px rgba(15,42,74,.10); }
+
+/* Apparition en douceur du contenu re-rendu */
+@keyframes dv-fadein { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+.panel, .card { animation: dv-fadein .28s ease both; }
+@media (prefers-reduced-motion: reduce){
+  .panel, .card { animation: none; }
+  button, .btn, input, select, textarea, a, .badge, .panel, .card { transition: none; }
+}
+
+/* Tableaux : lignes plus respirantes, survol subtil crème */
+table tr { transition: background-color .15s ease; }
+table tbody tr:hover, table tr:hover td { background: rgba(245,241,232,.55); }
+
+/* Badges : petite respiration typographique */
+.badge { letter-spacing: .02em; }
+
+/* Barres de défilement à la marque (WebKit + Firefox) */
+* { scrollbar-width: thin; scrollbar-color: rgba(15,42,74,.35) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(15,42,74,.28); border-radius: 8px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(15,42,74,.5); }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* Sélection de texte à la marque */
+::selection { background: rgba(200,94,45,.25); }
+
 </style>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
@@ -490,6 +547,17 @@
 <div id="modal"></div>
 <div id="toast"></div>
 <script>
+
+/* ===== Garde universelle anti double-clic (anti-doublon) =====
+   Bloque un second clic sur le MÊME bouton pendant 1,2 s, en phase capture,
+   avant tout gestionnaire. Complète les verrous spécifiques des formulaires. */
+document.addEventListener("click", function(e){
+  var b = e.target && e.target.closest ? e.target.closest("button") : null;
+  if(!b || b.disabled) return;
+  if(b.__cooldown){ e.stopImmediatePropagation(); e.preventDefault(); return; }
+  b.__cooldown = true;
+  setTimeout(function(){ b.__cooldown = false; }, 1200);
+}, true);
 /* ============================================================
    DISTRIVIA WORKSPACE — communication & collaboration interne
    Partage le même Firebase que Gestion (comptes employés communs).
@@ -592,6 +660,8 @@ let wsLeave = [];
 let wsObjectives = [];
 let wsAttendance = [];          // pointages (ws_attendance)
 let wsExpenses = [];            // notes de frais (ws_expenses)
+let webOrdersW = [];            // commandes web (portal_orders) — cockpit ventes
+let webDevisW = [];             // demandes de devis web (portal_devis)
 let wsPresence = {};          // {userId: lastSeenISO}
 let webThreads = [];          // portal_threads : messages/réclamations des clients
 let emailFolder = "inbox";    // inbox | sent | drafts | flagged
@@ -731,6 +801,8 @@ function attachListeners(){
   listenWs("ws_objectives", rows=>{ wsObjectives=rows; if(view==="objectives"||view==="home") renderMain(); });
   listenWs("ws_attendance", rows=>{ wsAttendance=rows; if(view==="attendance"||view==="home"||view==="team") renderMain(); });
   listenWs("ws_expenses", rows=>{ wsExpenses=rows; if(view==="expenses"||view==="home") renderMain(); updateBadges(); });
+  listenWs("portal_orders", rows=>{ webOrdersW=rows; if(view==="home") renderMain(); });
+  listenWs("portal_devis", rows=>{ webDevisW=rows; if(view==="home") renderMain(); });
   listenWs("ws_presence", rows=>{ wsPresence={}; rows.forEach(r=>wsPresence[r.userId]={at:r.at,status:r.status||"available"}); if(view==="team"||view==="messages") renderMain(); });
   // Messages / réclamations clients venant du portail (portal_threads)
   let firstThreads=true;
@@ -1160,6 +1232,28 @@ function confirmDialog(msg, cb, opts){
 }
 
 /* ============ ACCUEIL — récap quotidien ============ */
+/* ===== Cockpit ventes web (commandes & devis du portail, temps réel) ===== */
+function webSalesPanel(){
+  if(!webOrdersW.length && !webDevisW.length) return "";
+  const m = today().slice(0,7);
+  const ordersM = webOrdersW.filter(o=>(o.created||"").slice(0,7)===m);
+  const newOrders = webOrdersW.filter(o=>o.status==="new").length;
+  const devisM = webDevisW.filter(d=>(d.created||"").slice(0,7)===m);
+  const devisNew = webDevisW.filter(d=>d.status==="new").length;
+  const devisDone = webDevisW.filter(d=>d.status==="processed"||d.status==="accepted");
+  const devisConv = webDevisW.filter(d=>d.status==="accepted");
+  const convRate = devisDone.length ? Math.round(devisConv.length/devisDone.length*100) : null;
+  return `<div class="panel"><h3>Ventes web — pilotage commercial</h3>
+    <div class="grid g4">
+      <div class="stat"><div class="v">${ordersM.length}</div><div class="l">Commandes web ce mois${newOrders?` · <b style="color:var(--terra)">${newOrders} à traiter</b>`:""}</div></div>
+      <div class="stat t"><div class="v">${devisM.length}</div><div class="l">Devis demandés ce mois${devisNew?` · <b style="color:var(--terra)">${devisNew} en attente</b>`:""}</div></div>
+      <div class="stat y"><div class="v">${devisConv.length}</div><div class="l">Devis convertis en commande</div></div>
+      <div class="stat ${convRate===null?'':(convRate>=50?'v':'r')}"><div class="v">${convRate===null?"—":convRate+" %"}</div><div class="l">Taux de conversion devis</div></div>
+    </div>
+    <p class="muted" style="font-size:11px;margin-top:6px">Données en direct du portail client. Le traitement se fait dans Gestion → Commandes web.</p>
+  </div>`;
+}
+
 function vHome(){
   const hour=new Date().getHours();
   const greet = hour<12?"Bonjour":hour<18?"Bon après-midi":"Bonsoir";
@@ -1180,6 +1274,7 @@ function vHome(){
     <div class="stat y"><div class="v">${approvals.length}</div><div class="l">Validations en attente</div></div>
     <div class="stat ${notifs.filter(n=>n.urgent).length?'r':'v'}"><div class="v">${notifs.length}</div><div class="l">Alertes</div></div>
   </div>
+  ${webSalesPanel()}
   <div class="grid g2">
     <div>
       <div class="panel"><h3>${icon("task")} Mes tâches prioritaires</h3>
