@@ -181,6 +181,16 @@
 
   /* ===== KANBAN ===== */
   .kanban{display:grid; grid-template-columns:repeat(3,1fr); gap:14px;}
+  /* Fil d'activité */
+  .feed-day{font-size:12px; font-weight:800; color:var(--gris); text-transform:uppercase; letter-spacing:1px; margin:16px 0 8px;}
+  .feed-panel{padding:6px 16px;}
+  .feed-item{display:flex; gap:12px; padding:11px 0; border-bottom:1px solid #f1ede2; align-items:flex-start;}
+  .feed-item:last-child{border-bottom:none;}
+  .feed-dot{width:28px; height:28px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; color:#fff; margin-top:1px;}
+  .feed-txt{font-size:13.5px; line-height:1.45;}
+  .feed-time{font-size:11px; color:var(--gris); margin-top:2px;}
+  body.dark .feed-item{border-bottom-color:#2A3A50;}
+  .obj-auto-badge{display:inline-flex; align-items:center; gap:4px; font-size:10.5px; font-weight:800; color:#fff; background:var(--vert); padding:2px 8px; border-radius:99px; vertical-align:middle;}
   .kcol{background:#F0ECE0; border-radius:12px; padding:12px; min-height:160px;}
   .kcol h4{font-size:13px; text-transform:uppercase; letter-spacing:.5px; margin-bottom:10px; display:flex; align-items:center; gap:8px;}
   .kcol h4 .ct{margin-left:auto; background:#fff; color:var(--gris); border-radius:20px; padding:0 9px; font-size:12px;}
@@ -794,15 +804,15 @@ function attachListeners(){
     else if(view==="email") renderMain();
     updateBadges();
   });
-  listenWs("ws_tasks", rows=>{ wsTasks=rows; if(view==="tasks"||view==="home"||view==="calendar"||view==="performance") renderMain(); updateBadges(); });
-  listenWs("ws_approvals", rows=>{ wsApprovals=rows; if(view==="approvals"||view==="home") renderMain(); updateBadges(); });
-  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; if(["announcements","home","meeting","calendar","wiki","crm","deliveries"].includes(view)) renderMain(); updateBadges(); });
-  listenWs("ws_leave", rows=>{ wsLeave=rows; if(view==="leave"||view==="home"||view==="calendar") renderMain(); updateBadges(); });
-  listenWs("ws_objectives", rows=>{ wsObjectives=rows; if(view==="objectives"||view==="home") renderMain(); });
+  listenWs("ws_tasks", rows=>{ wsTasks=rows; if(view==="tasks"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); updateBadges(); });
+  listenWs("ws_approvals", rows=>{ wsApprovals=rows; if(view==="approvals"||view==="home"||view==="feed") renderMain(); updateBadges(); });
+  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries"].includes(view)) renderMain(); updateBadges(); });
+  listenWs("ws_leave", rows=>{ wsLeave=rows; if(view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
+  listenWs("ws_objectives", rows=>{ wsObjectives=rows; if(view==="objectives"||view==="home"||view==="feed") renderMain(); });
   listenWs("ws_attendance", rows=>{ wsAttendance=rows; if(view==="attendance"||view==="home"||view==="team") renderMain(); });
-  listenWs("ws_expenses", rows=>{ wsExpenses=rows; if(view==="expenses"||view==="home") renderMain(); updateBadges(); });
-  listenWs("portal_orders", rows=>{ webOrdersW=rows; if(view==="home") renderMain(); });
-  listenWs("portal_devis", rows=>{ webDevisW=rows; if(view==="home") renderMain(); });
+  listenWs("ws_expenses", rows=>{ wsExpenses=rows; if(view==="expenses"||view==="home"||view==="feed") renderMain(); updateBadges(); });
+  listenWs("portal_orders", rows=>{ webOrdersW=rows; if(view==="home"||view==="feed") renderMain(); });
+  listenWs("portal_devis", rows=>{ webDevisW=rows; if(view==="home"||view==="feed") renderMain(); });
   listenWs("ws_presence", rows=>{ wsPresence={}; rows.forEach(r=>wsPresence[r.userId]={at:r.at,status:r.status||"available"}); if(view==="team"||view==="messages") renderMain(); });
   // Messages / réclamations clients venant du portail (portal_threads)
   let firstThreads=true;
@@ -955,6 +965,7 @@ function updateBadges(){
 /* ============ RENDER (shell) ============ */
 const NAV = [
   ["home","Accueil","home"],
+  ["feed","Fil d'activité","bell"],
   ["dashboard","Tableau de bord","target"],
   ["messages","Messagerie","chat"],
   ["email","Email","inbox"],
@@ -975,9 +986,17 @@ const NAV = [
   ["team","Annuaire","users"],
   ["notifications","Notifications","bell"],
 ];
-const VIEW_TITLES = {home:"Accueil",dashboard:"Tableau de bord analytique",messages:"Messagerie d'équipe",email:"Email",clients:"Messages clients",crm:"Relances clients (CRM)",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Suivi des livraisons",calendar:"Calendrier d'équipe",wiki:"Base de connaissances",approvals:"Validations & approbations",announcements:"Annonces internes",objectives:"Objectifs d'équipe",performance:"Performance de l'équipe",leave:"Congés & absences",attendance:"Pointage & présence",expenses:"Notes de frais",team:"Annuaire de l'équipe",notifications:"Notifications"};
+const VIEW_TITLES = {home:"Accueil",feed:"Fil d'activité de l'équipe",dashboard:"Tableau de bord analytique",messages:"Messagerie d'équipe",email:"Email",clients:"Messages clients",crm:"Relances clients (CRM)",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Suivi des livraisons",calendar:"Calendrier d'équipe",wiki:"Base de connaissances",approvals:"Validations & approbations",announcements:"Annonces internes",objectives:"Objectifs d'équipe",performance:"Performance de l'équipe",leave:"Congés & absences",attendance:"Pointage & présence",expenses:"Notes de frais",team:"Annuaire de l'équipe",notifications:"Notifications"};
 
-function isMobile(){ return window.matchMedia && window.matchMedia("(max-width: 760px)").matches; }
+const _UA_MOBILE = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(navigator.userAgent||"");
+function isMobile(){
+  if(window.matchMedia && window.matchMedia("(max-width: 760px)").matches) return true;
+  if(_UA_MOBILE && (navigator.maxTouchPoints||0)>0 && Math.min(screen.width,screen.height)<=820 && window.innerWidth<=1024) return true;
+  return false;
+}
+let _lastMobileModeW = isMobile();
+window.addEventListener("resize", ()=>{ clearTimeout(window.__mrszW); window.__mrszW=setTimeout(()=>{ const m=isMobile(); if(m!==_lastMobileModeW){ _lastMobileModeW=m; try{ render(); }catch(e){} } }, 250); });
+window.addEventListener("orientationchange", ()=>{ setTimeout(()=>{ const m=isMobile(); if(m!==_lastMobileModeW){ _lastMobileModeW=m; try{ render(); }catch(e){} } }, 350); });
 let mNavTab = "home";          // onglet actif de la barre du bas
 function render(){
   const root=el("root");
@@ -1044,7 +1063,7 @@ function applyTheme(){ document.body.classList.toggle("dark", theme==="dark"); }
 const M_TABS = [["home","Accueil","home"],["messages","Messages","chat"],["email","Email","inbox"],["tasks","Tâches","task"],["__more","Plus","users"]];
 // Tuiles de l'écran d'accueil mobile (toutes les sections)
 const M_TILES = [
-  ["dashboard","Tableau de bord","target"],["messages","Messagerie","chat"],["email","Email","inbox"],
+  ["feed","Fil d'activité","bell"],["dashboard","Tableau de bord","target"],["messages","Messagerie","chat"],["email","Email","inbox"],
   ["clients","Clients","inbox"],["crm","Relances","users"],["meeting","Réunion","video"],
   ["tasks","Tâches","task"],["deliveries","Livraisons","box"],["calendar","Calendrier","clock"],
   ["wiki","Connaissances","megaphone"],["approvals","Validations","approve"],["announcements","Annonces","megaphone"],
@@ -1198,6 +1217,7 @@ function renderMain(){
   const c=el("content"); if(!c) return;
   const t=el("view-title"); if(t) t.textContent=VIEW_TITLES[view]||"";
   if(view==="home"){ if(isMobile()){ c.innerHTML=vMobileHome(); bindMobileHome(); } else { c.innerHTML=vHome(); bindHomeQuick(); } }
+  else if(view==="feed"){ c.innerHTML=vFeed(); bindFeed(); }
   else if(view==="dashboard"){ c.innerHTML=vDashboard(); }
   else if(view==="wiki"){ c.innerHTML=vWiki(); bindWiki(); }
   else if(view==="crm"){ c.innerHTML=vCRM(); bindCRM(); }
@@ -1304,10 +1324,14 @@ function vHome(){
         </div>`).join("")}
       </div>`:""}
       ${activeObj.length?`<div class="panel"><h3>${icon("target")} Objectifs</h3>
-        ${activeObj.map(o=>{ const pct=o.target>0?Math.min(100,Math.round(o.current/o.target*100)):0; const cls=pct>=80?"":pct>=40?"warn":"bad";
-          return `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><b>${esc(o.title)}</b><span class="muted">${pct}%</span></div><div class="prog ${cls}"><i style="width:${pct}%"></i></div></div>`;
+        ${activeObj.map(o=>{ const cur=objCurrent(o); const pct=o.target>0?Math.min(100,Math.round(cur/o.target*100)):0; const cls=pct>=80?"":pct>=40?"warn":"bad";
+          return `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><b>${esc(o.title)}${o.source&&o.source!=="manual"?' <span class="obj-auto-badge">⟳</span>':""}</b><span class="muted">${pct}%</span></div><div class="prog ${cls}"><i style="width:${pct}%"></i></div></div>`;
         }).join("")}
       </div>`:""}
+      ${(()=>{ const feed=buildActivityFeed().slice(0,6); return feed.length?`<div class="panel"><h3>${icon("bell")} Activité de l'équipe</h3>
+        ${feedItemsHTML(feed)}
+        <button class="btn ghost sm full" style="margin-top:10px" onclick="goView('feed')">Voir tout le fil d'activité</button>
+      </div>`:""; })()}
       ${notifs.length?`<div class="panel"><h3>${icon("bell")} Alertes récentes</h3>
         ${notifs.slice(0,5).map(n=>`<div class="notif-item ${n.urgent?'urgent':''}"><div class="ic">${n.ic}</div><div class="tx">${n.txt}</div></div>`).join("")}
       </div>`:""}
@@ -1316,6 +1340,71 @@ function vHome(){
 }
 function goView(v){ view=v; render(); }
 window.goView=goView;
+
+/* ============ FIL D'ACTIVITÉ D'ÉQUIPE (dérivé, temps réel) ============ */
+let feedFilter = "all";
+function buildActivityFeed(){
+  const ev = [];
+  const push = (at, cat, ic, color, html) => { if(at) ev.push({at, cat, ic, color, html}); };
+  wsTasks.forEach(tk=>{
+    push(tk.created, "tasks", "task", "var(--bleu)", `<b>${esc(userName(tk.creator))}</b> a créé la tâche « ${esc(tk.title)} »${tk.assignee?` pour <b>${esc(userName(tk.assignee))}</b>`:""}`);
+    if(tk.doneAt) push(tk.doneAt, "tasks", "check", "var(--vert)", `<b>${esc(userName(tk.doneBy||tk.assignee))}</b> a terminé la tâche « ${esc(tk.title)} » ✓`);
+  });
+  wsApprovals.forEach(a=>{
+    push(a.created, "validations", "approve", "var(--jaune,#C9962B)", `<b>${esc(userName(a.requester))}</b> a soumis une demande : « ${esc(a.title)} »${a.amount?` (${(+a.amount).toLocaleString("fr-FR")} F)`:""}`);
+    if(a.decidedAt) push(a.decidedAt, "validations", a.status==="approved"?"check":"x", a.status==="approved"?"var(--vert)":"var(--rouge)", `<b>${esc(userName(a.decidedBy))}</b> a ${a.status==="approved"?"approuvé":"refusé"} « ${esc(a.title)} »`);
+  });
+  wsAnnouncements.forEach(a=>{
+    if(a.type==="meeting"){ push(a.created, "equipe", "video", "var(--terra)", `<b>${esc(userName(a.author))}</b> a démarré une réunion`); return; }
+    if(["wiki","crm","delivery"].includes(a.type)) return;
+    push(a.created, "equipe", "megaphone", "var(--terra)", `<b>${esc(userName(a.author))}</b> a publié l'annonce « ${esc(a.title)} »`);
+  });
+  wsLeave.forEach(l=>{
+    push(l.created, "rh", "leave", "var(--bleu)", `<b>${esc(userName(l.user))}</b> a demandé un congé du ${frDate(l.from)} au ${frDate(l.to)}`);
+    if(l.decidedAt) push(l.decidedAt, "rh", l.status==="approved"?"check":"x", l.status==="approved"?"var(--vert)":"var(--rouge)", `<b>${esc(userName(l.decidedBy))}</b> a ${l.status==="approved"?"approuvé":"refusé"} le congé de <b>${esc(userName(l.user))}</b>`);
+  });
+  wsExpenses.forEach(x=>{
+    push(x.created, "rh", "receipt", "var(--bleu)", `<b>${esc(x.name||userName(x.userId))}</b> a soumis une note de frais de <b>${(+x.amount||0).toLocaleString("fr-FR")} F</b> (${esc(x.category||"")})`);
+    if(x.decidedAt) push(x.decidedAt, "rh", x.status==="approved"?"check":"x", x.status==="approved"?"var(--vert)":"var(--rouge)", `<b>${esc(userName(x.decidedBy))}</b> a ${x.status==="approved"?"approuvé":"refusé"} la note de frais de <b>${esc(x.name||userName(x.userId))}</b>`);
+  });
+  wsObjectives.forEach(o=> push(o.created, "equipe", "target", "var(--terra)", `Nouvel objectif d'équipe : « ${esc(o.title)} »`));
+  webOrdersW.forEach(o=> push(o.created, "ventes", "box", "var(--vert)", `🛒 Nouvelle commande web <b>${esc(o.ref||"")}</b> de <b>${esc(o.client_name||"client")}</b> (${(o.items||[]).length} article${(o.items||[]).length>1?"s":""})`));
+  webDevisW.forEach(d=> push(d.created, "ventes", "send", "var(--terra)", `📄 ${d.kind==="nego"?"Demande de négociation tarifaire":"Demande de devis"} de <b>${esc(d.client_name||"client")}</b>`));
+  ev.sort((a,b)=> a.at<b.at?1:-1);
+  return ev.slice(0,80);
+}
+function feedDayLabel(iso){
+  const d=String(iso).slice(0,10);
+  if(d===today()) return "Aujourd'hui";
+  const y=new Date(); y.setDate(y.getDate()-1);
+  if(d===y.toISOString().slice(0,10)) return "Hier";
+  return frDate(d);
+}
+function feedItemsHTML(items){
+  return items.map(e=>`<div class="feed-item">
+    <div class="feed-dot" style="background:${e.color}">${icon(e.ic,13)}</div>
+    <div class="feed-body"><div class="feed-txt">${e.html}</div><div class="feed-time">${clockHM(e.at)} · ${timeAgo(e.at)}</div></div>
+  </div>`).join("");
+}
+function vFeed(){
+  const all = buildActivityFeed();
+  const cats = [["all","Tout"],["tasks","Tâches"],["validations","Validations"],["ventes","Ventes web"],["rh","RH"],["equipe","Équipe"]];
+  const list = all.filter(e=> feedFilter==="all" || e.cat===feedFilter);
+  // groupement par jour
+  const byDay = {};
+  list.forEach(e=>{ const d=String(e.at).slice(0,10); (byDay[d]=byDay[d]||[]).push(e); });
+  const days = Object.keys(byDay).sort().reverse();
+  return `
+  <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">
+    ${cats.map(([k,l])=>`<button class="btn sm ${feedFilter===k?'':'ghost'}" data-ff="${k}">${l}</button>`).join("")}
+  </div>
+  ${days.length? days.map(d=>`<div class="feed-day">${feedDayLabel(d)}</div><div class="panel feed-panel">${feedItemsHTML(byDay[d])}</div>`).join("")
+    : `<div class="panel"><p class="empty">Aucune activité pour l'instant. Dès que l'équipe travaille — tâches, validations, ventes web — tout apparaît ici en temps réel.</p></div>`}`;
+}
+function bindFeed(){
+  document.querySelectorAll("[data-ff]").forEach(b=> b.onclick=()=>{ feedFilter=b.dataset.ff; renderMain(); });
+}
+
 function prioLabel(p){ return {high:"Urgent",med:"Moyen",low:"Normal"}[p]||"Normal"; }
 
 /* bind home quick approve */
@@ -2152,17 +2241,40 @@ function bindAnnouncements(){
 }
 
 /* ============ OBJECTIFS ============ */
+/* ===== Objectifs : suivi automatique depuis Gestion (style OKR connecté) ===== */
+const OBJ_SOURCES = {
+  manual:"Saisie manuelle",
+  ca_month:"CA du mois (livré) — auto",
+  orders_month:"Commandes livrées du mois — auto",
+  enc_month:"Encaissements du mois — auto",
+  weborders_month:"Commandes web du mois — auto"
+};
+function objectiveAutoCurrent(o){
+  const m = today().slice(0,7);
+  const G = gestionState||{};
+  const orders = (G.orders||[]).filter(x=>x.status!=="cancelled");
+  const delivMonth = orders.filter(x=> x.delivered && String(x.date||"").slice(0,7)===m);
+  if(o.source==="ca_month") return delivMonth.reduce((a,x)=> a + (x.lines||[]).reduce((s,l)=> s + (+l.qty||0)*(+l.price||0), 0), 0);
+  if(o.source==="orders_month") return delivMonth.length;
+  if(o.source==="enc_month"){ let t=0; orders.forEach(x=> (x.payments||[]).forEach(p=>{ if(String(p.date||"").slice(0,7)===m) t+=(+p.amount||0); })); return t; }
+  if(o.source==="weborders_month") return webOrdersW.filter(x=> String(x.created||"").slice(0,7)===m).length;
+  return null;
+}
+function objCurrent(o){
+  if(o.source && o.source!=="manual"){ const v=objectiveAutoCurrent(o); if(v!=null) return v; }
+  return o.current||0;
+}
 function vObjectives(){
   const list=wsObjectives.filter(o=>o.active!==false);
   return `
   ${isAdmin()?`<div class="row" style="justify-content:flex-end;margin-bottom:14px"><button class="btn b" id="obj-new">+ Nouvel objectif</button></div>`:""}
   <div class="grid g2">
-  ${list.length? list.map(o=>{ const pct=o.target>0?Math.min(100,Math.round(o.current/o.target*100)):0; const cls=pct>=80?"":pct>=40?"warn":"bad";
+  ${list.length? list.map(o=>{ const cur=objCurrent(o); const auto=o.source&&o.source!=="manual"; const pct=o.target>0?Math.min(100,Math.round(cur/o.target*100)):0; const cls=pct>=80?"":pct>=40?"warn":"bad";
     return `<div class="panel">
-      <div class="row" style="justify-content:space-between"><h3 style="margin:0">${icon("target",16)} ${esc(o.title)}</h3>${isAdmin()?`<button class="btn ghost sm" data-objedit="${o._id}">Modifier</button>`:""}</div>
-      <div style="display:flex;justify-content:space-between;font-size:13px;margin:10px 0 5px"><span class="muted">${(o.current||0).toLocaleString("fr-FR")} / ${(o.target||0).toLocaleString("fr-FR")} ${esc(o.unit||"")}</span><b>${pct}%</b></div>
+      <div class="row" style="justify-content:space-between"><h3 style="margin:0">${icon("target",16)} ${esc(o.title)} ${auto?`<span class="obj-auto-badge" title="${esc(OBJ_SOURCES[o.source]||"")}">⟳ auto</span>`:""}</h3>${isAdmin()?`<button class="btn ghost sm" data-objedit="${o._id}">Modifier</button>`:""}</div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;margin:10px 0 5px"><span class="muted">${cur.toLocaleString("fr-FR")} / ${(o.target||0).toLocaleString("fr-FR")} ${esc(o.unit||"")}</span><b>${pct}%</b></div>
       <div class="prog ${cls}"><i style="width:${pct}%"></i></div>
-      ${o.deadline?`<div class="muted" style="font-size:12px;margin-top:8px">Échéance : ${frDate(o.deadline)}</div>`:""}
+      <div class="muted" style="font-size:12px;margin-top:8px">${auto?`Synchronisé en direct avec Gestion (${esc((OBJ_SOURCES[o.source]||"").replace(" — auto",""))})`:""}${auto&&o.deadline?" · ":""}${o.deadline?`Échéance : ${frDate(o.deadline)}`:""}</div>
     </div>`;
   }).join("") : `<div class="panel"><p class="empty">Aucun objectif défini.</p></div>`}
   </div>`;
@@ -2170,22 +2282,33 @@ function vObjectives(){
 function objectiveDialog(o){
   openModal(`<div class="row" style="justify-content:space-between"><h3>${o?"Modifier l'objectif":"Nouvel objectif"}</h3><button class="x" onclick="closeModal()">×</button></div>
     <label>Intitulé</label><input id="ob-title" value="${o?esc(o.title):""}" placeholder="Ex. Chiffre d'affaires de juillet">
+    <label>Suivi de l'avancement</label>
+    <select id="ob-source">${Object.entries(OBJ_SOURCES).map(([k,l])=>`<option value="${k}" ${o&&(o.source||"manual")===k?"selected":""}>${l}</option>`).join("")}</select>
     <div class="grid g2">
       <div><label>Cible</label><input id="ob-target" type="number" value="${o?o.target||0:""}" placeholder="5000000"></div>
-      <div><label>Réalisé actuel</label><input id="ob-current" type="number" value="${o?o.current||0:0}" placeholder="0"></div>
+      <div><label>Réalisé actuel</label><input id="ob-current" type="number" value="${o?o.current||0:0}" placeholder="0" ${o&&o.source&&o.source!=="manual"?"disabled":""}></div>
       <div><label>Unité</label><input id="ob-unit" value="${o?esc(o.unit||"FCFA"):"FCFA"}" placeholder="FCFA, commandes…"></div>
       <div><label>Échéance</label><input type="date" id="ob-deadline" value="${o?o.deadline||"":""}"></div>
     </div>
+    <p class="muted" id="ob-auto-note" style="font-size:12px;margin-top:6px;display:${o&&o.source&&o.source!=="manual"?"block":"none"}">⟳ L'avancement se met à jour automatiquement depuis les données de Gestion — plus rien à saisir.</p>
     <div class="row" style="justify-content:space-between;margin-top:16px">${o?`<button class="btn r sm" id="ob-del">Supprimer</button>`:"<span></span>"}<button class="btn" id="ob-save">${o?"Enregistrer":"Créer"}</button></div>`);
+  const srcSel=el("ob-source");
+  srcSel.onchange=()=>{ const auto=srcSel.value!=="manual"; el("ob-current").disabled=auto; el("ob-auto-note").style.display=auto?"block":"none"; if(auto&&srcSel.value!=="orders_month"&&srcSel.value!=="weborders_month") el("ob-unit").value="FCFA"; if(srcSel.value==="orders_month"||srcSel.value==="weborders_month") el("ob-unit").value="commandes"; };
   el("ob-save").onclick=async ()=>{
     const title=el("ob-title").value.trim(); if(!title) return toast("Intitulé requis");
-    const data={ title, target:+el("ob-target").value||0, current:+el("ob-current").value||0, unit:el("ob-unit").value.trim(), deadline:el("ob-deadline").value||"" };
+    const data={ title, source:srcSel.value, target:+el("ob-target").value||0, current:+el("ob-current").value||0, unit:el("ob-unit").value.trim(), deadline:el("ob-deadline").value||"" };
     if(o){ await wsUpdate("ws_objectives", o._id, data); toast("Objectif mis à jour ✓"); } else { await wsAdd("ws_objectives", { id:uid(), ...data, active:true, created:nowISO() }); toast("Objectif créé ✓"); }
     closeModal();
   };
   if(o){ el("ob-del").onclick=()=> confirmDialog("Supprimer cet objectif ?", async ()=>{ await wsDelete("ws_objectives", o._id); closeModal(); toast("Supprimé"); }, {danger:true, ok:"Supprimer"}); }
 }
 function bindObjectives(){
+  const nw=el("obj-new"); if(nw) nw.onclick=()=>objectiveDialog(null);
+  document.querySelectorAll("[data-objedit]").forEach(b=> b.onclick=()=>{ const o=wsObjectives.find(x=>x._id===b.dataset.objedit); objectiveDialog(o); });
+  // Rafraîchir les données Gestion pour les objectifs auto-synchronisés
+  if(wsObjectives.some(o=>o.source&&o.source!=="manual")){ loadGestion().then(()=>{ if(view==="objectives") { const c=el("content"); if(c){ c.innerHTML=vObjectives(); bindObjectivesBtns(); } } }); }
+}
+function bindObjectivesBtns(){
   const nw=el("obj-new"); if(nw) nw.onclick=()=>objectiveDialog(null);
   document.querySelectorAll("[data-objedit]").forEach(b=> b.onclick=()=>{ const o=wsObjectives.find(x=>x._id===b.dataset.objedit); objectiveDialog(o); });
 }
@@ -2796,7 +2919,11 @@ function deliveryDialog(d){
 (async function boot(){
   applyTheme();
   // PWA : enregistre le service worker s'il est présent (sans bloquer si absent)
-  if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
+  if("serviceWorker" in navigator){
+  // Enregistrement + mise à jour forcée : évite qu'une PWA installée reste figée sur une ancienne version en cache
+  navigator.serviceWorker.register("sw.js").then(reg=>{ try{ reg.update(); }catch(e){} }).catch(()=>{});
+  try{ navigator.serviceWorker.getRegistrations().then(regs=> regs.forEach(r=>{ try{ r.update(); }catch(e){} })).catch(()=>{}); }catch(e){}
+}
   // Raccourci clavier global : Ctrl/Cmd + K = recherche
   document.addEventListener("keydown", e=>{
     if((e.ctrlKey||e.metaKey) && (e.key==="k"||e.key==="K")){ if(session){ e.preventDefault(); openCmdK(); } }
