@@ -590,7 +590,7 @@ if(FB_OK){
     firebase.initializeApp(firebaseConfig);
     fdb = firebase.firestore();
     fauth = firebase.auth();
-    if(fauth) fauth.signInAnonymously().catch(e=>console.warn("Auth anonyme:", e && e.code));
+    // Phase 1 : plus de connexion anonyme — compte Firebase du personnel obligatoire (voir wsSignIn)
   }catch(e){ console.error("Firebase init:", e); }
 }
 let fbReadyP = null;
@@ -599,7 +599,7 @@ function fbReady(){
   if(fbReadyP) return fbReadyP;
   fbReadyP = new Promise((resolve)=>{
     let done=false; const ok=()=>{ if(!done){done=true; resolve();} };
-    if(fauth){ fauth.onAuthStateChanged(u=>{ if(u) ok(); }); setTimeout(ok, 2500); }
+    if(fauth){ const un=fauth.onAuthStateChanged(()=>{ ok(); }); setTimeout(ok, 2500); }   // phase 1 : état connu (connecté ou non)
     else ok();
   });
   return fbReadyP;
@@ -746,7 +746,33 @@ function logoMark(size){
 }
 let dmWith = null;            // userId si on est dans une conversation privée
 
-try{ const s=localStorage.getItem("distrivia-ws-session"); if(s) session=JSON.parse(s); }catch(e){}
+// Phase 1 : la session n'est plus lue depuis le navigateur ; elle découle du compte Firebase connecté.
+if(!FB_OK){ try{ const s=localStorage.getItem("distrivia-ws-session"); if(s) session=JSON.parse(s); }catch(e){} }
+try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
+const STAFF_DOMAIN = "staff.distrivia.app";
+const OWNER_EMAILS = ["mbow8383@gmail.com"];          // identique à isOwner() dans firestore.rules
+function wsAuthErr(e){
+  const c=e&&e.code;
+  return c==="auth/wrong-password"||c==="auth/invalid-credential"||c==="auth/invalid-login-credentials" ? "Identifiant ou mot de passe incorrect."
+    : c==="auth/too-many-requests" ? "Trop de tentatives — réessayez dans quelques minutes."
+    : c==="auth/network-request-failed" ? "Pas de connexion internet."
+    : c==="permission-denied" ? "Ce compte n'a pas accès au Workspace."
+    : (e&&e.message) || "Erreur de connexion";
+}
+/* Phase 1 : identité = compte Firebase. Le rôle vient de la fiche staff/{uid} et des utilisateurs
+   Gestion, jamais du navigateur. La base n'est lue qu'APRÈS la connexion. */
+async function wsEnter(u){
+  const email=String(u.email||"").toLowerCase();
+  let doc=null;
+  try{ const d=await fdb.collection("staff").doc(u.uid).get({ source:"server" }); doc=d.exists?d.data():null; }catch(e){}
+  if(doc && doc.active===false) throw { message:"Accès désactivé — voir l'administrateur." };
+  if(!doc && !OWNER_EMAILS.includes(email)) throw { message:"Ce compte n'a pas accès au Workspace." };
+  await loadGestion();
+  const gu = users.find(x=> doc ? x.id===doc.userId : (x.authUid===u.uid || (x.role==="admin" && x.active!==false)));
+  if(!gu) throw { message:"Compte non rattaché à un utilisateur de Gestion." };
+  if(gu.active===false) throw { message:"Compte désactivé — voir l'administrateur." };
+  session = { userId:gu.id, name:gu.name, role:gu.role, login:gu.login };
+}
 
 const me = () => session;
 const isAdmin = () => session && session.role==="admin";
@@ -861,11 +887,11 @@ function vLogin(){
   return `<div class="login-wrap"><div class="login-card">
     <div class="login-logo"><div style="margin-bottom:14px">${logoMark(56)}</div><div class="wm">DISTRIVIA</div><div class="bar"></div><div class="sub">DISTRIBUTION GROUP</div><div class="ws">WORKSPACE</div></div>
     <p class="muted" style="text-align:center;font-size:13px;margin-bottom:6px">Espace de travail interne de l'équipe</p>
-    <label>Identifiant</label><input id="lg-login" placeholder="Ex. ablaye" autocomplete="username">
+    <label>Identifiant ou e-mail</label><input id="lg-login" placeholder="Ex. moussa" autocomplete="username">
     <label>Mot de passe</label><input id="lg-pass" type="password" autocomplete="current-password">
     <button class="btn full" style="margin-top:18px" id="lg-go">Se connecter</button>
     <div id="lg-fb"></div>
-    <p class="muted" style="text-align:center;font-size:12px;margin-top:16px">Utilisez les mêmes identifiants que DISTRIVIA Gestion.</p>
+    <p class="muted" style="text-align:center;font-size:12px;margin-top:16px">Mêmes identifiants que DISTRIVIA Gestion (accès créé dans Utilisateurs).</p>
   </div></div>`;
 }
 function bindLogin(){
@@ -874,23 +900,22 @@ function bindLogin(){
     if(!login||!pass){ el("lg-fb").innerHTML=`<div class="err">Identifiant et mot de passe requis.</div>`; return; }
     el("lg-fb").innerHTML=`<p class="muted" style="margin-top:10px">Connexion…</p>`;
     try{
-      await loadGestion();
-      if(!users.length){ el("lg-fb").innerHTML=`<div class="err">Aucun compte trouvé. Créez d'abord des comptes dans DISTRIVIA Gestion.</div>`; return; }
-      const u = users.find(u=>u.login===login);
-      if(!u){ el("lg-fb").innerHTML=`<div class="err">Identifiant inconnu.</div>`; return; }
-      if(u.active===false){ el("lg-fb").innerHTML=`<div class="err">Compte désactivé — voir l'administrateur.</div>`; return; }
-      const h = await sha256((u.salt||"")+pass);
-      if(h!==u.hash){ el("lg-fb").innerHTML=`<div class="err">Mot de passe incorrect.</div>`; return; }
-      session = { userId:u.id, name:u.name, role:u.role, login:u.login };
-      try{ localStorage.setItem("distrivia-ws-session", JSON.stringify(session)); }catch(e){}
+      if(!FB_OK){ el("lg-fb").innerHTML=`<div class="err">Base de données non configurée.</div>`; return; }
+      await fbReady();
+      let email = login.includes("@") ? login : null;
+      if(!email){ try{ const d=await fdb.collection("staff_directory").doc(login).get({ source:"server" }); if(d.exists) email=d.data().email; }catch(e){} }
+      if(!email){ el("lg-fb").innerHTML=`<div class="err">Identifiant inconnu, ou accès pas encore créé dans Gestion → Utilisateurs.</div>`; return; }
+      const cred = await fauth.signInWithEmailAndPassword(email, pass);
+      try{ await wsEnter(cred.user); }catch(err){ try{ await fauth.signOut(); }catch(_){} throw err; }
       view="home"; afterLogin();
-    }catch(e){ el("lg-fb").innerHTML=`<div class="err">${esc(e.message||"Erreur de connexion")}</div>`; }
+    }catch(e){ el("lg-fb").innerHTML=`<div class="err">${esc(wsAuthErr(e))}</div>`; }
   };
   el("lg-go").onclick = go;
   el("lg-pass").onkeydown = e=>{ if(e.key==="Enter") go(); };
 }
 function logout(){
   session=null; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
+  try{ if(fauth) fauth.signOut(); }catch(e){}
   listenersAttached=false; clearInterval(presenceTimer); render();
 }
 window.logout=logout;
@@ -2930,12 +2955,13 @@ function deliveryDialog(d){
     if(e.key==="Escape"){ const m=el("modal"); if(m && m.innerHTML){ closeModal(); } }
   });
   render(); // login si pas de session
-  if(session && FB_OK){
-    try{
-      await loadGestion();
-      if(!users.find(u=>u.id===session.userId)){ logout(); return; }
-      afterLogin();
-    }catch(e){ console.warn("Boot:", e); render(); }
+  if(FB_OK && fauth){
+    // Phase 1 : reprise de session uniquement à partir d'un compte Firebase du personnel
+    const u = await new Promise(res=>{ const un=fauth.onAuthStateChanged(x=>{ un(); res(x); }); });
+    if(u && !u.isAnonymous && u.email){
+      try{ await wsEnter(u); afterLogin(); }
+      catch(e){ console.warn("Boot:", e); try{ await fauth.signOut(); }catch(_){} session=null; render(); const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">${esc(wsAuthErr(e))}</div>`; }
+    } else if(u && u.isAnonymous){ try{ await fauth.signOut(); }catch(e){} }
   }
 })();
 </script>
