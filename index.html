@@ -1368,8 +1368,8 @@ function buildActivityFeed(){
     if(x.decidedAt) push(x.decidedAt, "rh", x.status==="approved"?"check":"x", x.status==="approved"?"var(--vert)":"var(--rouge)", `<b>${esc(userName(x.decidedBy))}</b> a ${x.status==="approved"?"approuvé":"refusé"} la note de frais de <b>${esc(x.name||userName(x.userId))}</b>`);
   });
   wsObjectives.forEach(o=> push(o.created, "equipe", "target", "var(--terra)", `Nouvel objectif d'équipe : « ${esc(o.title)} »`));
-  webOrdersW.forEach(o=> push(o.created, "ventes", "box", "var(--vert)", `🛒 Nouvelle commande web <b>${esc(o.ref||"")}</b> de <b>${esc(o.client_name||"client")}</b> (${(o.items||[]).length} article${(o.items||[]).length>1?"s":""})`));
-  webDevisW.forEach(d=> push(d.created, "ventes", "send", "var(--terra)", `📄 ${d.kind==="nego"?"Demande de négociation tarifaire":"Demande de devis"} de <b>${esc(d.client_name||"client")}</b>`));
+  webOrdersW.forEach(o=> push(o.created, "ventes", "box", "var(--vert)", `Nouvelle commande web <b>${esc(o.ref||"")}</b> de <b>${esc(o.client_name||"client")}</b> (${(o.items||[]).length} article${(o.items||[]).length>1?"s":""})`));
+  webDevisW.forEach(d=> push(d.created, "ventes", "send", "var(--terra)", `${d.kind==="nego"?"Demande de négociation tarifaire":"Demande de devis"} de <b>${esc(d.client_name||"client")}</b>`));
   ev.sort((a,b)=> a.at<b.at?1:-1);
   return ev.slice(0,80);
 }
@@ -2921,8 +2921,8 @@ function deliveryDialog(d){
   // PWA : enregistre le service worker s'il est présent (sans bloquer si absent)
   if("serviceWorker" in navigator){
   // Enregistrement + mise à jour forcée : évite qu'une PWA installée reste figée sur une ancienne version en cache
-  navigator.serviceWorker.register("sw.js").then(reg=>{ try{ reg.update(); }catch(e){} }).catch(()=>{});
-  try{ navigator.serviceWorker.getRegistrations().then(regs=> regs.forEach(r=>{ try{ r.update(); }catch(e){} })).catch(()=>{}); }catch(e){}
+  navigator.serviceWorker.register("sw.js").then(reg=>{ try{ const u=reg.update(); if(u&&u.catch) u.catch(()=>{}); }catch(e){} }).catch(()=>{});
+  // (mise à jour limitée au service worker de CETTE app ; erreurs de mise à jour ignorées proprement)
 }
   // Raccourci clavier global : Ctrl/Cmd + K = recherche
   document.addEventListener("keydown", e=>{
