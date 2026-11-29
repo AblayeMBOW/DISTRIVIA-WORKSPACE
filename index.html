@@ -784,6 +784,20 @@ function userById(id){ return users.find(u=>u.id===id); }
 async function loadGestion(){
   if(!FB_OK) return;
   await fbReady();
+  // Phase 1 (A-04) : base Gestion découpée en blocs (erp/meta + erp_shards). Ancien document en secours.
+  const meta = await fdb.collection("erp").doc("meta").get();
+  if(meta.exists){
+    try{
+      const st = JSON.parse(meta.data().core||"{}");
+      const SECTIONS = ["orders","clients","products","suppliers","purchases","expenses","quotes","campaigns","employees","announcements","promos","cashMoves","cashSessions"];
+      SECTIONS.forEach(sec=>{ st[sec]=[]; });
+      const sh = await fdb.collection("erp_shards").get();
+      sh.docs.forEach(d=>{ const sec=d.id.slice(0,d.id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ st[sec]=st[sec].concat(JSON.parse(d.data().items||"[]")); }catch(e){} });
+      SECTIONS.forEach(sec=>st[sec].sort((a,b)=>(typeof a.id==="number"&&typeof b.id==="number")?a.id-b.id:String(a.id).localeCompare(String(b.id))));
+      gestionState = st; users = st.users||[];
+    }catch(e){ console.warn("erp:", e); }
+    return;
+  }
   const snap = await fdb.collection("distrivia").doc("etat").get();
   if(snap.exists){
     try{ gestionState = JSON.parse(snap.data().blob||"{}"); users = gestionState.users||[]; }catch(e){ console.warn("blob:",e); }
