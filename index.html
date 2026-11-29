@@ -780,6 +780,20 @@ async function wsEnter(u){
   if(!gu) throw { message:"Compte non rattaché à un utilisateur de Gestion." };
   if(gu.active===false) throw { message:"Compte désactivé — voir l'administrateur." };
   session = { userId:gu.id, name:gu.name, role:gu.role, login:gu.login };
+  wsWatchAuth(u.uid);
+}
+/* Le compte Firebase est partagé avec Gestion (même adresse) : s'il change ou se ferme ailleurs,
+   on verrouille le Workspace et on demande de se reconnecter. */
+let _wsAuthUid = null, _wsAuthWatch = null;
+function wsWatchAuth(uid){
+  _wsAuthUid = uid;
+  if(_wsAuthWatch || !fauth) return;
+  _wsAuthWatch = fauth.onAuthStateChanged(u=>{
+    if(!_wsAuthUid || !session) return;
+    if(u && u.uid===_wsAuthUid) return;
+    _wsAuthUid = null; session = null; render();
+    const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">Votre session a été fermée ou remplacée dans un autre onglet. Reconnectez-vous.</div>`;
+  });
 }
 
 const me = () => session;
