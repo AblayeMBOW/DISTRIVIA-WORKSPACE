@@ -797,7 +797,7 @@ async function loadGestion(){
   if(meta.exists){
     try{
       const st = JSON.parse(meta.data().core||"{}");
-      const SECTIONS = ["orders","clients","products","suppliers","purchases","expenses","quotes","campaigns","employees","announcements","promos","cashMoves","cashSessions"];
+      const SECTIONS = ["orders","clients","products","suppliers","purchases","expenses","quotes","campaigns","employees","announcements","promos","cashMoves","cashSessions","stockMoves"];
       SECTIONS.forEach(sec=>{ st[sec]=[]; });
       const sh = await fdb.collection("erp_shards").get();
       sh.docs.forEach(d=>{ const sec=d.id.slice(0,d.id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ st[sec]=st[sec].concat(JSON.parse(d.data().items||"[]")); }catch(e){} });
@@ -854,7 +854,7 @@ function attachListeners(){
   });
   listenWs("ws_tasks", rows=>{ wsTasks=rows; if(view==="tasks"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); updateBadges(); });
   listenWs("ws_approvals", rows=>{ wsApprovals=rows; if(view==="approvals"||view==="home"||view==="feed") renderMain(); updateBadges(); });
-  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries"].includes(view)) renderMain(); updateBadges(); });
+  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions"].includes(view)) renderMain(); updateBadges(); });
   listenWs("ws_leave", rows=>{ wsLeave=rows; if(view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
   listenWs("ws_objectives", rows=>{ wsObjectives=rows; if(view==="objectives"||view==="home"||view==="feed") renderMain(); });
   listenWs("ws_attendance", rows=>{ wsAttendance=rows; if(view==="attendance"||view==="home"||view==="team") renderMain(); });
@@ -1023,6 +1023,7 @@ const NAV = [
   ["deliveries","Livraisons","box"],
   ["calendar","Calendrier","clock"],
   ["wiki","Base de connaissances","megaphone"],
+  ["decisions","Registre des décisions","approve"],
   ["approvals","Validations","approve"],
   ["announcements","Annonces","megaphone"],
   ["objectives","Objectifs","target"],
@@ -1033,7 +1034,7 @@ const NAV = [
   ["team","Annuaire","users"],
   ["notifications","Notifications","bell"],
 ];
-const VIEW_TITLES = {home:"Accueil",feed:"Fil d'activité de l'équipe",dashboard:"Tableau de bord analytique",messages:"Messagerie d'équipe",email:"Email",clients:"Messages clients",crm:"Relances clients (CRM)",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Suivi des livraisons",calendar:"Calendrier d'équipe",wiki:"Base de connaissances",approvals:"Validations & approbations",announcements:"Annonces internes",objectives:"Objectifs d'équipe",performance:"Performance de l'équipe",leave:"Congés & absences",attendance:"Pointage & présence",expenses:"Notes de frais",team:"Annuaire de l'équipe",notifications:"Notifications"};
+const VIEW_TITLES = {decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité de l'équipe",dashboard:"Tableau de bord analytique",messages:"Messagerie d'équipe",email:"Email",clients:"Messages clients",crm:"Relances clients (CRM)",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Suivi des livraisons",calendar:"Calendrier d'équipe",wiki:"Base de connaissances",approvals:"Validations & approbations",announcements:"Annonces internes",objectives:"Objectifs d'équipe",performance:"Performance de l'équipe",leave:"Congés & absences",attendance:"Pointage & présence",expenses:"Notes de frais",team:"Annuaire de l'équipe",notifications:"Notifications"};
 
 const _UA_MOBILE = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(navigator.userAgent||"");
 function isMobile(){
@@ -1113,7 +1114,7 @@ const M_TILES = [
   ["feed","Fil d'activité","bell"],["dashboard","Tableau de bord","target"],["messages","Messagerie","chat"],["email","Email","inbox"],
   ["clients","Clients","inbox"],["crm","Relances","users"],["meeting","Réunion","video"],
   ["tasks","Tâches","task"],["deliveries","Livraisons","box"],["calendar","Calendrier","clock"],
-  ["wiki","Connaissances","megaphone"],["approvals","Validations","approve"],["announcements","Annonces","megaphone"],
+  ["wiki","Connaissances","megaphone"],["decisions","Décisions","approve"],["approvals","Validations","approve"],["announcements","Annonces","megaphone"],
   ["objectives","Objectifs","target"],["performance","Performance","target"],["leave","Congés","leave"],
   ["attendance","Pointage","timeclock"],["expenses","Notes de frais","receipt"],
   ["team","Annuaire","users"],["notifications","Notifications","bell"]
@@ -1267,6 +1268,7 @@ function renderMain(){
   else if(view==="feed"){ c.innerHTML=vFeed(); bindFeed(); }
   else if(view==="dashboard"){ c.innerHTML=vDashboard(); }
   else if(view==="wiki"){ c.innerHTML=vWiki(); bindWiki(); }
+  else if(view==="decisions"){ c.innerHTML=vDecisions(); bindDecisions(); }
   else if(view==="crm"){ c.innerHTML=vCRM(); bindCRM(); }
   else if(view==="deliveries"){ c.innerHTML=vDeliveries(); bindDeliveries(); }
   else if(view==="messages"){ c.innerHTML=vMessages(); bindMessages(); }
@@ -1328,7 +1330,7 @@ function vHome(){
   const myTasksToday = myTasks.filter(tk=>tk.due && tk.due<=today());
   const approvals = wsApprovals.filter(a=>a.status==="pending" && (isAdmin()||a.approver===session.userId));
   const notifs = computeNotifications();
-  const pinnedAnn = wsAnnouncements.filter(a=>!["meeting","wiki","crm","delivery"].includes(a.type)).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1)).slice(0,3);
+  const pinnedAnn = wsAnnouncements.filter(a=>!["meeting","wiki","crm","delivery","decision"].includes(a.type)).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1)).slice(0,3);
   const activeObj = wsObjectives.filter(o=>o.active!==false).slice(0,3);
   return `
   <div class="panel" style="background:linear-gradient(135deg,#0F2A4A,#1B3D63);color:#fff;border:none">
@@ -1403,7 +1405,7 @@ function buildActivityFeed(){
   });
   wsAnnouncements.forEach(a=>{
     if(a.type==="meeting"){ push(a.created, "equipe", "video", "var(--terra)", `<b>${esc(userName(a.author))}</b> a démarré une réunion`); return; }
-    if(["wiki","crm","delivery"].includes(a.type)) return;
+    if(["wiki","crm","delivery","decision"].includes(a.type)) return;
     push(a.created, "equipe", "megaphone", "var(--terra)", `<b>${esc(userName(a.author))}</b> a publié l'annonce « ${esc(a.title)} »`);
   });
   wsLeave.forEach(l=>{
@@ -2257,7 +2259,7 @@ function bindApprovals(){
 
 /* ============ ANNONCES ============ */
 function vAnnouncements(){
-  const list=wsAnnouncements.filter(a=>!["meeting","wiki","crm","delivery"].includes(a.type)).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1));
+  const list=wsAnnouncements.filter(a=>!["meeting","wiki","crm","delivery","decision"].includes(a.type)).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1));
   return `
   ${isAdmin()?`<div class="row" style="justify-content:flex-end;margin-bottom:14px"><button class="btn b" id="ann-new">+ Nouvelle annonce</button></div>`:""}
   ${list.length? list.map(a=>`<div class="panel" style="${a.pinned?'border-left:4px solid var(--terra)':''}">
@@ -2762,6 +2764,48 @@ function donutSVG(parts){
 let activeWiki=null; let wikiCat="Toutes";
 const WIKI_CATS=["Procédures","Fournisseurs","Prix & tarifs","Onboarding","Autre"];
 function wikiPages(){ return wsAnnouncements.filter(a=>a.type==="wiki").sort((a,b)=>(b.updated||b.created)<(a.updated||a.created)?1:-1); }
+/* ===== Phase 3 — Registre des décisions (historique des décisions de direction) =====
+   Stocké dans ws_announcements (type « decision »). Une décision n'est jamais effacée : elle peut être
+   « remplacée » par une nouvelle, ce qui garde la trace complète. */
+let decFilter = "en vigueur";
+function decisions(){ return wsAnnouncements.filter(a=>a.type==="decision").sort((a,b)=>String(b.decidedOn||b.created).localeCompare(String(a.decidedOn||a.created))); }
+const DEC_DOMAINS = ["Commercial","Prix & tarifs","Achats & stock","Finance","Logistique","Équipe","Stratégie","Autre"];
+function vDecisions(){
+  const all = decisions();
+  const list = decFilter==="toutes" ? all : all.filter(d=>(d.status||"en vigueur")===decFilter);
+  return `<div class="panel"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <h3 style="margin:0">${icon("approve")} Registre des décisions</h3>
+      <div class="row" style="gap:6px">${["en vigueur","remplacée","toutes"].map(f=>`<button class="btn ${decFilter===f?"":"ghost"} sm" data-decf="${f}">${f[0].toUpperCase()+f.slice(1)}</button>`).join("")}</div></div>
+    <p class="muted" style="margin:6px 0 0">Qui a décidé quoi, quand et pourquoi. Une décision n'est jamais supprimée : on la remplace, et l'historique reste.</p></div>
+  ${isAdmin()?`<div class="panel"><h3>Nouvelle décision</h3>
+    <label>Décision</label><input id="dc-title" placeholder="Ex. Remise de 5 % pour les restaurants à partir de 10 cartons">
+    <div class="row" style="gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:180px"><label>Domaine</label><select id="dc-dom">${DEC_DOMAINS.map(d=>`<option>${d}</option>`).join("")}</select></div>
+      <div style="flex:1;min-width:180px"><label>Date de la décision</label><input id="dc-date" type="date" value="${today()}"></div>
+      <div style="flex:1;min-width:180px"><label>Responsable du suivi</label><select id="dc-owner">${users.filter(u=>u.active!==false).map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select></div></div>
+    <label>Contexte et raisons</label><textarea id="dc-why" rows="3" placeholder="Données, options étudiées, pourquoi ce choix"></textarea>
+    <label>Remplace la décision (facultatif)</label><select id="dc-repl"><option value="">— Aucune —</option>${all.filter(d=>(d.status||"en vigueur")==="en vigueur").map(d=>`<option value="${d._id}">${esc(d.title)}</option>`).join("")}</select>
+    <button class="btn" style="margin-top:12px" id="dc-save">Enregistrer la décision</button></div>`:""}
+  ${list.length? list.map(d=>`<div class="panel" style="${(d.status||"en vigueur")==="remplacée"?"opacity:.7":"border-left:4px solid var(--terra)"}">
+      <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><h3 style="margin:0">${esc(d.title)}</h3><span class="muted" style="font-size:12px">${esc(d.domain||"")} · ${frDate(d.decidedOn||d.created)}</span></div>
+      ${d.body?`<p style="margin:8px 0;white-space:pre-wrap">${esc(d.body)}</p>`:""}
+      <div class="muted" style="font-size:12.5px">Décidé par <b>${esc(userName(d.author))}</b>${d.owner?` · suivi : <b>${esc(userName(+d.owner))}</b>`:""} · statut : <b>${esc(d.status||"en vigueur")}</b>${d.replacedBy?` · remplacée le ${frDate(d.replacedOn||"")}`:""}${d.replaces?` · remplace une décision antérieure`:""}</div>
+    </div>`).join("") : `<div class="panel"><p class="muted">Aucune décision ${decFilter==="toutes"?"":decFilter} pour l'instant.</p></div>`}`;
+}
+function bindDecisions(){
+  document.querySelectorAll("[data-decf]").forEach(b=>b.onclick=()=>{ decFilter=b.dataset.decf; renderMain(); });
+  const sv=el("dc-save"); if(!sv) return;
+  sv.onclick=async ()=>{
+    const title=el("dc-title").value.trim(); if(!title) return toast("Décrivez la décision");
+    const repl=el("dc-repl").value, id=uid();
+    sv.disabled=true;
+    try{
+      await wsAdd("ws_announcements", { id, type:"decision", title, body:el("dc-why").value.trim(), domain:el("dc-dom").value, decidedOn:el("dc-date").value||today(),
+        owner:el("dc-owner").value, status:"en vigueur", replaces:repl||null, author:session.userId, created:nowISO() });
+      if(repl) await wsUpdate("ws_announcements", repl, { status:"remplacée", replacedBy:id, replacedOn:today() });
+      toast("Décision enregistrée ✓");
+    }catch(e){ toast("Enregistrement impossible"); sv.disabled=false; }
+  };
+}
 function vWiki(){
   const pages=wikiPages();
   const cats=["Toutes",...WIKI_CATS];
