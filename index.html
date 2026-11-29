@@ -1341,8 +1341,9 @@ function vHome(){
     <div class="stat t"><div class="v">${myTasks.length}</div><div class="l">Mes tâches en cours</div></div>
     <div class="stat r"><div class="v">${myTasksToday.length}</div><div class="l">À faire aujourd'hui</div></div>
     <div class="stat y"><div class="v">${approvals.length}</div><div class="l">Validations en attente</div></div>
-    <div class="stat ${notifs.filter(n=>n.urgent).length?'r':'v'}"><div class="v">${notifs.length}</div><div class="l">Alertes</div></div>
+    ${(()=>{ const al=(typeof gestionState==="object"&&gestionState)?distriviaAlerts(gestionState, today()):[]; const n=notifs.length+al.filter(x=>x.lvl!=="info").length; return `<div class="stat ${(notifs.some(x=>x.urgent)||al.some(x=>x.lvl==="crit"))?'r':'v'}"><div class="v">${n}</div><div class="l">Alertes</div></div>`; })()}
   </div>
+  ${wsAlertsPanel()}
   ${webSalesPanel()}
   <div class="grid g2">
     <div>
@@ -2764,6 +2765,90 @@ function donutSVG(parts){
 let activeWiki=null; let wikiCat="Toutes";
 const WIKI_CATS=["Procédures","Fournisseurs","Prix & tarifs","Onboarding","Autre"];
 function wikiPages(){ return wsAnnouncements.filter(a=>a.type==="wiki").sort((a,b)=>(b.updated||b.created)<(a.updated||a.created)?1:-1); }
+/* ================== PHASE 4 — ALERTES INTELLIGENTES & DÉTECTION D'ANOMALIES ==================
+   Fonction pure : lit l'état de Gestion et renvoie des alertes classées (crit / warn / info), chacune avec
+   un lien vers l'écran à ouvrir. Identique dans Gestion et Workspace. Aucune donnée inventée : chaque
+   alerte cite ses chiffres. */
+function distriviaAlerts(st, todayStr){
+  const T = todayStr || new Date().toISOString().slice(0,10);
+  const day = d => Math.floor((Date.parse(T) - Date.parse(String(d).slice(0,10)))/864e5);
+  const fmtF = n => (Math.round(n)||0).toLocaleString("fr-FR")+" F";
+  const orders = (st.orders||[]).filter(o=>o && o.status!=="cancelled");
+  const products = st.products||[], clients = st.clients||[];
+  const P = new Map(products.map(p=>[p.id,p])), C = new Map(clients.map(c=>[c.id,c]));
+  const total = o => (o.lines||[]).reduce((a,l)=>a+(+l.qty||0)*(+l.price||0),0);
+  const paid = o => (o.payments||[]).reduce((a,p)=>a+(+p.amount||0),0);
+  const cname = id => (C.get(id)||{}).name || "Client";
+  const out = [];
+  const add = (lvl, cat, title, detail, go) => out.push({ lvl, cat, title, detail, go });
+  // --- Stock ---
+  const sold30 = new Map(), reserved = new Map();
+  orders.forEach(o=>{
+    (o.lines||[]).forEach(l=>{
+      if(!o.delivered) reserved.set(l.productId, (reserved.get(l.productId)||0)+(+l.qty||0));
+      else if(o.date && day(o.date)<=30) sold30.set(l.productId, (sold30.get(l.productId)||0)+(+l.qty||0));
+    });
+  });
+  products.forEach(p=>{
+    const stock=+p.stock||0, alert=+(p.alert??p.min)||0, res=reserved.get(p.id)||0, vel=(sold30.get(p.id)||0)/30;
+    if(stock - res < 0) add("crit","Stock","Commandes non livrables : "+p.name, "Réservé "+res+" pour "+stock+" en stock (manque "+(res-stock)+").", {type:"product", id:p.id});
+    else if(stock<=0 && (vel>0 || alert>0)) add("crit","Stock","Rupture : "+p.name, vel>0 ? "Vendu "+Math.round(vel*30)+" sur 30 jours." : "Seuil d'alerte "+alert+".", {type:"product", id:p.id});
+    else if(stock<=alert && alert>0) add("warn","Stock","Stock bas : "+p.name, stock+" en stock, seuil "+alert+".", {type:"product", id:p.id});
+    else if(vel>0 && stock/vel<7) add("warn","Stock","Couverture courte : "+p.name, "≈ "+Math.max(0,Math.floor(stock/vel))+" jours au rythme de "+(Math.round(vel*10)/10)+"/jour.", {type:"product", id:p.id});
+  });
+  // --- Livraisons en retard ---
+  const late = orders.filter(o=>!o.delivered && o.date && day(o.date)>3).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  if(late.length) add(late.some(o=>day(o.date)>7)?"crit":"warn","Livraison", late.length+" commande(s) non livrée(s) depuis plus de 3 jours",
+    late.slice(0,4).map(o=>o.num+" ("+cname(o.clientId)+", "+day(o.date)+" j)").join(" · "), {tab:"logistics"});
+  // --- Impayés ---
+  const byClient = new Map();
+  orders.forEach(o=>{
+    const due = total(o)-paid(o); if(due<=0) return;
+    const overdue = o.dueDate ? o.dueDate < T : (o.delivered && o.deliveredDate && day(o.deliveredDate)>30);
+    if(!overdue) return;
+    const k=o.clientId, e=byClient.get(k)||{ due:0, n:0, oldest:o.dueDate||o.deliveredDate };
+    e.due+=due; e.n++; if(String(o.dueDate||o.deliveredDate)<String(e.oldest)) e.oldest=o.dueDate||o.deliveredDate; byClient.set(k,e);
+  });
+  [...byClient.entries()].sort((a,b)=>b[1].due-a[1].due).forEach(([cid,e])=>{
+    add(e.due>=500000 || day(e.oldest)>30 ? "crit":"warn","Encaissement","Impayé échu : "+cname(cid), fmtF(e.due)+" sur "+e.n+" commande(s), depuis "+Math.max(0,day(e.oldest))+" j.", {type:"client", id:cid});
+  });
+  // --- Prix : ventes à perte, remises inhabituelles (30 derniers jours) ---
+  const loss=[], disc=[];
+  orders.forEach(o=>{ if(!o.date || day(o.date)>30) return; (o.lines||[]).forEach(l=>{ const p=P.get(l.productId); if(!p) return;
+    if(+p.cost>0 && +l.price>0 && +l.price < +p.cost) loss.push({o,p,l});
+    else if(+p.price>0 && +l.price>0 && +l.price < 0.75*(+p.price)) disc.push({o,p,l}); }); });
+  if(loss.length) add("warn","Prix", loss.length+" vente(s) sous le coût d'achat (30 j)", loss.slice(0,4).map(x=>x.o.num+" : "+x.p.name+" à "+fmtF(x.l.price)+" (coût "+fmtF(x.p.cost)+")").join(" · "), {type:"order", id:loss[0].o.id});
+  if(disc.length) add("info","Prix", disc.length+" remise(s) de plus de 25 % (30 j)", disc.slice(0,4).map(x=>x.o.num+" : "+x.p.name+" "+Math.round((1-x.l.price/x.p.price)*100)+" %").join(" · "), {type:"order", id:disc[0].o.id});
+  // --- Caisse ---
+  (st.cashSessions||[]).filter(s=>s.closedAt && day(s.closedAt)<=30 && Math.abs(+s.gap||0)>=1000).forEach(s=>{
+    add(Math.abs(+s.gap)>=10000?"crit":"warn","Caisse","Écart de caisse de "+fmtF(s.gap), "Clôture du "+String(s.closedAt).slice(0,10)+" par "+(s.closedBy||"—")+" : compté "+fmtF(s.countedAmount)+", attendu "+fmtF(s.expectedCash)+".", {tab:"cash"});
+  });
+  const rejected = (st.logs||[]).filter(l=>/REJETÉ/.test(l.a||"") && day(l.d)<=7);
+  if(rejected.length) add("info","Caisse", rejected.length+" double(s) encaissement(s) bloqué(s) cette semaine", "Vérifiez que l'argent a bien été rendu ou enregistré.", {tab:"cash"});
+  // --- Objectif du mois ---
+  const mk=T.slice(0,7), obj=(st.objectives||{})[mk];
+  if(obj && +obj.ca>0){
+    const ca=orders.filter(o=>o.delivered && String(o.deliveredDate||o.date).slice(0,7)===mk).reduce((a,o)=>a+total(o),0);
+    const d=+T.slice(8,10), dim=new Date(+T.slice(0,4), +T.slice(5,7), 0).getDate(), pace=obj.ca*d/dim;
+    if(d>=5 && ca < 0.85*pace) add("warn","Objectifs","Objectif de CA en retard", "Réalisé "+fmtF(ca)+" au "+d+"/"+dim+" pour un rythme attendu de "+fmtF(pace)+" (objectif "+fmtF(obj.ca)+").", {tab:"monitoring"});
+  }
+  // --- Clients réguliers devenus inactifs ---
+  const lastBy=new Map(), cnt=new Map();
+  orders.forEach(o=>{ if(!o.date) return; cnt.set(o.clientId,(cnt.get(o.clientId)||0)+1); if(!lastBy.has(o.clientId)||o.date>lastBy.get(o.clientId)) lastBy.set(o.clientId,o.date); });
+  const lost=[...lastBy.entries()].filter(([cid,d])=>(cnt.get(cid)||0)>=3 && day(d)>60);
+  if(lost.length) add("info","Clients", lost.length+" client(s) régulier(s) sans commande depuis 60 jours", lost.slice(0,5).map(([cid,d])=>cname(cid)+" ("+day(d)+" j)").join(" · "), {tab:"clients"});
+  const rank={crit:0,warn:1,info:2};
+  return out.sort((a,b)=>rank[a.lvl]-rank[b.lvl]);
+}
+
+function wsAlertsPanel(){
+  const list = (typeof gestionState==="object" && gestionState) ? distriviaAlerts(gestionState, today()) : [];
+  const C={crit:"#A33B3B",warn:"#B7791F",info:"#0F2A4A"};
+  if(!list.length) return "";
+  return `<div class="panel"><h3>${icon("bell")} Alertes de l'activité <span class="muted" style="font-weight:500;font-size:12px">(${list.length})</span></h3>
+    ${list.slice(0,8).map(a=>`<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line,#eee)"><span style="flex:0 0 auto;font-size:10px;font-weight:800;text-transform:uppercase;color:#fff;background:${C[a.lvl]};border-radius:6px;padding:3px 7px;height:fit-content">${esc(a.cat)}</span><div><div style="font-weight:700">${esc(a.title)}</div><div class="muted" style="font-size:12.5px">${esc(a.detail||"")}</div></div></div>`).join("")}
+    <p class="muted" style="font-size:12px;margin-top:8px">Détail et actions dans DISTRIVIA Gestion.</p></div>`;
+}
 /* ===== Phase 3 — Registre des décisions (historique des décisions de direction) =====
    Stocké dans ws_announcements (type « decision »). Une décision n'est jamais effacée : elle peut être
    « remplacée » par une nouvelle, ce qui garde la trace complète. */
