@@ -1861,7 +1861,7 @@ function bindMessages(){
   const inp=el("msg-input"), send=el("msg-send"), poll=el("msg-poll"), attach=el("msg-attach"), fileInp=el("msg-file");
   const doSend = async ()=>{
     const txt=(inp.value||"").trim();
-    if(!txt && !pendingAttach) return;  // rien à envoyer
+    if(!txt && !pendingAttach){ toast("Écrivez un message ou joignez un fichier"); inp.focus(); return; }
     inp.value="";
     const mentions=detectMentions(txt);
     const base = dmWith
