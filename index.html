@@ -554,31 +554,51 @@ table tbody tr:hover, table tr:hover td { background: rgba(245,241,232,.55); }
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
 <style>
   /* Phase 2 — charte commune aux 3 applications : Montserrat (titres) + Inter (texte) */
   body{font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;}
-  h1,h2,h3,.wm,.btn,button{font-family:'Montserrat','Inter','Segoe UI',system-ui,sans-serif;}
+  h1,h2,h3,.btn,button{font-family:'Inter','Segoe UI',system-ui,sans-serif;} .wm{font-family:'Montserrat','Inter',system-ui,sans-serif;}
   :focus-visible{outline:3px solid #AD4F1D; outline-offset:2px; border-radius:6px;}
 </style>
 <style id="ds">/*DS-START*/
 /* ==========================================================================
    DISTRIVIA Design System — jetons (communs aux 3 applications)
    Charte : bleu nuit dominant, terracotta en accent (≤ 20 %), crème en fond.
-   Montserrat : titres, boutons, libellés · Inter : texte, tableaux, chiffres.
+   Inter : toute l'interface (titres, boutons, champs, tableaux) · Montserrat : logotype uniquement.
    ========================================================================== */
 :root{
-  /* Typographie */
-  --ds-font-display:"Montserrat","Segoe UI",system-ui,sans-serif;
-  --ds-font-ui:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;
-  --ds-fs-2xs:11px; --ds-fs-xs:12px; --ds-fs-sm:13px; --ds-fs-md:14px; --ds-fs-lg:16px;
-  --ds-fs-xl:20px; --ds-fs-2xl:24px; --ds-fs-3xl:28px;
+  /* Typographie — Inter partout ; Montserrat réservé au logotype (identité) */
+  --ds-font-ui:"Inter","Geist","Roboto","Segoe UI",system-ui,-apple-system,sans-serif;
+  --ds-font-display:var(--ds-font-ui);
+  --ds-font-brand:"Montserrat","Segoe UI",system-ui,sans-serif;
+  --ds-fs-2xs:11px; --ds-fs-xs:12px; --ds-fs-sm:13px; --ds-fs-md:14px; --ds-fs-lg:15px;
+  --ds-fs-xl:18px; --ds-fs-2xl:24px; --ds-fs-3xl:28px;
+  /* Hiérarchie (norme corporate) */
+  --ds-fs-page:24px;    --ds-fw-page:650;     /* titre principal de page */
+  --ds-fs-section:18px; --ds-fw-section:600;  /* titre de section */
+  --ds-fs-subtitle:15px;--ds-fw-subtitle:600; /* sous-titre */
+  --ds-fs-body:14px;    --ds-fs-secondary:13px; --ds-fs-meta:12px;
+  --ds-fs-label:13px;   --ds-fw-label:500;
+  --ds-fs-cell:13px;    --ds-fs-th:12px;      --ds-fw-th:600;
+  --ds-fs-badge:11px;   --ds-fw-badge:600;
+  --ds-lh-tight:1.25; --ds-lh-body:1.5;
   /* Espacements (base 4) */
   --ds-1:4px; --ds-2:8px; --ds-3:12px; --ds-4:16px; --ds-5:20px; --ds-6:24px; --ds-8:32px; --ds-10:40px;
   /* Rayons */
-  --ds-r-sm:6px; --ds-r-md:8px; --ds-r-lg:12px; --ds-r-xl:16px; --ds-r-full:999px;
-  /* Hauteurs de contrôles */
+  --ds-r-sm:6px; --ds-r-md:8px; --ds-r-lg:10px; --ds-r-xl:10px; --ds-r-full:999px;
+  /* Boutons : S 32 / M 38 (standard) / L 44 */
   --ds-h-sm:32px; --ds-h-md:38px; --ds-h-lg:44px;
+  --ds-btn-px-sm:12px; --ds-btn-px-md:16px; --ds-btn-px-lg:20px;
+  --ds-btn-fs-sm:12px; --ds-btn-fs-md:13px; --ds-btn-fs-lg:14px;
+  --ds-btn-r-sm:6px;   --ds-btn-r-md:7px;   --ds-btn-r-lg:8px;
+  /* Champs */
+  --ds-input-h:38px; --ds-input-fs:13px; --ds-input-r:6px; --ds-input-px:12px;
+  /* Tableaux */
+  --ds-th-h:40px; --ds-row-h:44px; --ds-cell-px:12px;
+  /* Cartes et navigation */
+  --ds-card-r:10px; --ds-card-p:20px;
+  --ds-sidebar-w:248px; --ds-topnav-h:60px; --ds-nav-item-h:40px; --ds-nav-fs:13px; --ds-icon:18px;
   /* Mouvement */
   --ds-ease:cubic-bezier(.2,.8,.2,1); --ds-dur:150ms; --ds-dur-lg:220ms;
 
@@ -734,6 +754,128 @@ body.dark .login-card label{color:var(--ds-text-2);}
 .kcol h4 .ct{background:var(--ds-surface); color:var(--ds-text-2); border:1px solid var(--ds-border);}
 body.dark .kcol{background:var(--ds-surface-2);}
 @media(max-width:760px){ input,select{min-height:44px; font-size:16px;} .btn,.btn.sm{min-height:44px;} }
+
+/* ==========================================================================
+   DISTRIVIA — Norme CORPORATE (commune aux 3 applications, chargée en dernier)
+   Typographie Inter · boutons S/M/L 32/38/44 · champs 38 · tableaux 40/44 ·
+   cartes 10 px · navigation 40 px / 13 px. Uniquement des jetons --ds-*.
+   ========================================================================== */
+html{-webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;}
+body{font-family:var(--ds-font-ui); font-size:var(--ds-fs-body); line-height:var(--ds-lh-body);}
+h1,h2,h3,h4,h5,h6{font-family:var(--ds-font-ui); line-height:var(--ds-lh-tight); letter-spacing:-.005em;}
+small,.meta{font-size:var(--ds-fs-meta);}
+.muted{font-size:var(--ds-fs-secondary);}
+
+/* ---------- Logotype : seule exception typographique (identité DISTRIVIA) ---------- */
+.wordmark,.wm,.mg-logo,.mp-logo,.m-logo,.sb-logo,.logo-mark,.login-logo,.rp-brand,.brand .wordmark{font-family:var(--ds-font-brand)!important;}
+
+/* ---------- Boutons : Medium (standard) ---------- */
+.btn{font-family:var(--ds-font-ui); font-size:var(--ds-btn-fs-md); font-weight:600; line-height:1.2; letter-spacing:0;
+  min-height:var(--ds-h-md); padding:0 var(--ds-btn-px-md); border-radius:var(--ds-btn-r-md);
+  display:inline-flex; align-items:center; justify-content:center; gap:var(--ds-2); white-space:nowrap; cursor:pointer;
+  box-shadow:none; transition:background-color var(--ds-dur) var(--ds-ease), border-color var(--ds-dur), color var(--ds-dur), box-shadow var(--ds-dur);}
+.btn svg,.btn .ico{width:16px; height:16px; flex:0 0 16px;}
+.btn.sm{min-height:var(--ds-h-sm); padding:0 var(--ds-btn-px-sm); font-size:var(--ds-btn-fs-sm); border-radius:var(--ds-btn-r-sm); gap:6px;}
+.btn.sm svg{width:14px; height:14px; flex-basis:14px;}
+.btn.lg{min-height:var(--ds-h-lg); padding:0 var(--ds-btn-px-lg); font-size:var(--ds-btn-fs-lg); border-radius:var(--ds-btn-r-lg);}
+.btn:focus-visible{outline:none; box-shadow:var(--ds-focus);}
+.btn:disabled,.btn[disabled],.btn[aria-disabled="true"]{opacity:.48; cursor:not-allowed; box-shadow:none;}
+.btn:active:not(:disabled){transform:translateY(1px);}
+/* Destructif : signal clair */
+.btn.r,.btn.danger{background:var(--ds-danger); color:#fff; border-color:transparent;}
+.btn.r:hover:not(:disabled),.btn.danger:hover:not(:disabled){background:color-mix(in srgb,var(--ds-danger) 86%,#000);}
+html[data-theme="dark"] .btn.r,html[data-theme="dark"] .btn.danger,body.dark .btn.r,body.dark .btn.danger{background:#B54848; color:#fff;}
+/* Secondaire : discret */
+.btn.ghost,.btn.outline{box-shadow:none;}
+/* Chargement */
+.btn.is-loading,.btn[aria-busy="true"]{position:relative; color:transparent!important; pointer-events:none;}
+.btn.is-loading::after,.btn[aria-busy="true"]::after{content:""; position:absolute; width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.55); border-top-color:#fff; animation:ds-spin .7s linear infinite;}
+.btn.ghost.is-loading::after,.btn.ghost[aria-busy="true"]::after,.btn.outline[aria-busy="true"]::after{border-color:var(--ds-border-strong); border-top-color:var(--ds-text);}
+@keyframes ds-spin{to{transform:rotate(360deg)}}
+.row>.btn+.btn,.btns>.btn+.btn{margin-left:0;}
+
+/* ---------- Champs ---------- */
+label{font-family:var(--ds-font-ui); font-size:var(--ds-fs-label); font-weight:var(--ds-fw-label); line-height:1.35; text-transform:none; letter-spacing:0;}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=color]),select,textarea{
+  font-family:var(--ds-font-ui); font-size:var(--ds-input-fs); font-weight:400; line-height:1.4;
+  min-height:var(--ds-input-h); border-radius:var(--ds-input-r); padding-left:var(--ds-input-px); padding-right:var(--ds-input-px);
+  padding-top:0; padding-bottom:0; box-sizing:border-box;}
+select{padding-right:32px;}
+textarea{padding-top:9px!important; padding-bottom:9px!important; min-height:88px; line-height:1.5;}
+input[type=file]{font-size:var(--ds-fs-secondary); border-radius:var(--ds-input-r);}
+input[type=checkbox],input[type=radio]{width:16px; height:16px; accent-color:var(--ds-primary); vertical-align:middle;}
+html[data-theme="dark"] input[type=checkbox],html[data-theme="dark"] input[type=radio],body.dark input[type=checkbox]{accent-color:#8FB4E0;}
+input:disabled,select:disabled,textarea:disabled{background:var(--ds-sunken); color:var(--ds-text-3); cursor:not-allowed;}
+input[aria-invalid="true"],select[aria-invalid="true"],textarea[aria-invalid="true"],.is-invalid{border-color:var(--ds-danger)!important; box-shadow:0 0 0 3px color-mix(in srgb,var(--ds-danger) 18%,transparent)!important;}
+.field-hint,.hint{font-size:var(--ds-fs-meta); color:var(--ds-text-3); margin-top:var(--ds-1);}
+.field-error{font-size:var(--ds-fs-meta); color:var(--ds-danger); margin-top:var(--ds-1); font-weight:500;}
+
+/* ---------- Tableaux ---------- */
+table{font-size:var(--ds-fs-cell);}
+th{height:var(--ds-th-h); box-sizing:border-box; padding:0 var(--ds-cell-px); font-family:var(--ds-font-ui); font-size:var(--ds-fs-th); font-weight:var(--ds-fw-th);
+  text-transform:none; letter-spacing:0; color:var(--ds-text-2); vertical-align:middle; text-align:left; white-space:nowrap;}
+td{height:var(--ds-row-h); box-sizing:border-box; padding:6px var(--ds-cell-px); font-size:var(--ds-fs-cell); vertical-align:middle; line-height:1.4;}
+td.num,th.num,td.r,th.r{text-align:right; font-variant-numeric:tabular-nums;}
+td .btn.sm{min-height:28px; padding:0 10px;}
+td .btn.sm+.btn.sm{margin-left:4px;}
+table tbody tr,table tr{transition:background-color var(--ds-dur);}
+
+/* ---------- Badges et statuts ---------- */
+.badge,.pill{font-family:var(--ds-font-ui); font-size:var(--ds-fs-badge); font-weight:var(--ds-fw-badge); line-height:18px; letter-spacing:.01em; text-transform:none; border-radius:var(--ds-r-full); white-space:nowrap;}
+
+/* ---------- Cartes, panneaux, modales, menus ---------- */
+.panel,.card,.stat,.reccard,.recsum,.svc-card,.prod-card,.cs-kpi,.kcard{border-radius:var(--ds-card-r);}
+.modal,.login-card{border-radius:var(--ds-card-r);}
+.modal.xl{border-radius:0;}
+.hsearch-results,.dropdown,.menu,.ctxmenu{border-radius:var(--ds-r-md);}
+
+/* ---------- Mobile : zones tactiles confortables, pas de zoom iOS ---------- */
+@media(max-width:760px){
+  .btn,.btn.sm{min-height:44px;}
+  .btn.sm{padding:0 14px; font-size:13px;}
+  td .btn.sm{min-height:36px;}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=color]),select{min-height:44px; font-size:16px;}
+  textarea{font-size:16px;}
+  input[type=checkbox],input[type=radio]{width:20px; height:20px;}
+  td{height:auto; min-height:44px;}
+}
+
+/* ---------- Champs avec icône intégrée (recherche) : l'espace de l'icône est préservé ---------- */
+.hsearch input,.gmain .hsearch input{padding-left:38px!important;}
+.cat-search{padding-left:42px!important;}
+/* ---------- Champs et montants dans les tableaux : compacts, sur une ligne ---------- */
+td.num,th.num{white-space:nowrap;}
+@media(min-width:761px){
+  td input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=color]),td select{min-height:var(--ds-h-sm); padding-left:10px; padding-right:10px;}
+  td select{padding-right:28px;}
+  td .row{flex-wrap:nowrap; align-items:center;}
+}
+
+/* ---------- Norme corporate — Workspace ---------- */
+.topbar h2{font-size:var(--ds-fs-page); font-weight:var(--ds-fw-page); letter-spacing:-.01em;}
+.section-title{font-size:var(--ds-fs-section); font-weight:var(--ds-fw-section);}
+.panel h3,.modal h3{font-size:var(--ds-fs-section); font-weight:var(--ds-fw-section);}
+.kcol h4{font-size:var(--ds-fs-meta); font-weight:600; letter-spacing:.06em;}
+.stat .v{font-family:var(--ds-font-ui); font-size:var(--ds-fs-2xl); font-weight:var(--ds-fw-page);}
+.stat .l{font-size:var(--ds-fs-meta);}
+/* Navigation latérale : 248 px, éléments 40 px, 13 px, icônes 18 px */
+@media(min-width:861px){ .sidebar{width:var(--ds-sidebar-w);} .main{margin-left:var(--ds-sidebar-w);} }
+.sb-nav button{font-family:var(--ds-font-ui); font-size:var(--ds-nav-fs); font-weight:500; min-height:var(--ds-nav-item-h); padding:0 12px; gap:10px; border-radius:var(--ds-btn-r-md);}
+.sb-nav button.active{font-weight:600;}
+.sb-nav .ico{width:var(--ds-icon); font-size:16px;}
+.sb-nav button svg{width:var(--ds-icon); height:var(--ds-icon);}
+/* Barre supérieure 60 px */
+.topbar{min-height:var(--ds-topnav-h); box-sizing:border-box; padding-top:0; padding-bottom:0;}
+.topbar .search-fake{min-height:var(--ds-input-h); font-size:var(--ds-input-fs); border-radius:var(--ds-input-r);}
+.status-btn,.sound-toggle,.theme-toggle,.icon-btn{min-height:var(--ds-h-sm); font-size:var(--ds-btn-fs-sm); font-family:var(--ds-font-ui); border-radius:var(--ds-btn-r-sm);}
+.theme-toggle,.icon-btn{min-width:var(--ds-h-sm);}
+@media(max-width:860px){ .topbar h2{font-size:18px;} }
+.sound-toggle,.status-btn{min-height:var(--ds-h-md); padding:0 12px; font-size:var(--ds-btn-fs-sm); border-radius:var(--ds-btn-r-md);}
+.chat-input .btn{min-height:var(--ds-h-md);}
+.chat-input textarea{min-height:var(--ds-h-md)!important; padding-top:8px!important; padding-bottom:8px!important;}
+#content h2,.main h2{font-size:var(--ds-fs-page); font-weight:var(--ds-fw-page);}
+.panel h3[style*="clamp"],#content h3{font-size:var(--ds-fs-section);}
+@media(max-width:860px){ #content h2{font-size:20px;} }
 
 /*DS-END*/</style>
 </head>
@@ -1530,7 +1672,7 @@ function vHome(){
   const activeObj = wsObjectives.filter(o=>o.active!==false).slice(0,3);
   return `
   <div class="panel" style="background:linear-gradient(135deg,#0F2A4A,#1B3D63);color:#fff;border:none">
-    <h2 style="font-size:22px;margin-bottom:4px">${greet}, ${esc(session.name.split(" ")[0])}</h2>
+    <h2 style="margin-bottom:4px">${greet}, ${esc(session.name.split(" ")[0])}</h2>
     <p style="color:#C9D4E2">Voici ton récapitulatif du ${frDate(today())}.</p>
   </div>
   <div class="grid g4" style="margin-bottom:16px">
@@ -2214,7 +2356,7 @@ function vMeeting(){
   const meetings=activeMeetings();
   return `
   <div class="meet-hero">
-    <h2 style="font-size:22px;margin-bottom:6px">Salle de réunion</h2>
+    <h2 style="margin-bottom:6px">Salle de réunion</h2>
     <p style="color:#C9D4E2;max-width:680px">Deux options : une <b>réunion intégrée</b> qui reste dans le Workspace, ou <b>Google Meet</b> que vous partagez à l'équipe. Vidéo, audio et partage d'écran dans les deux cas.</p>
   </div>
 
@@ -2657,7 +2799,7 @@ function vAttendance(){
   return `
   <div class="panel" style="text-align:center">
     <div class="muted" style="font-size:13px;margin-bottom:8px">${open?("Arrivée pointée à "+hhmm(open.in)):"Vous n'avez pas encore pointé aujourd'hui"}</div>
-    <button class="btn ${open?'r':'b'}" id="att-toggle" style="font-size:15px;padding:12px 28px">${icon('timeclock',18)} ${open?"Pointer mon départ":"Pointer mon arrivée"}</button>
+    <button class="btn lg ${open?'r':'b'}" id="att-toggle">${icon('timeclock',18)} ${open?"Pointer mon départ":"Pointer mon arrivée"}</button>
     <div class="row" style="justify-content:center;gap:14px;margin-top:18px">
       ${wsStat(fmtHM(attTodayHours(session.userId)),"aujourd'hui")}
       ${wsStat(fmtHM(attWeekHours(session.userId)),"cette semaine")}
