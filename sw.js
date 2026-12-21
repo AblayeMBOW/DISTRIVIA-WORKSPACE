@@ -2,7 +2,7 @@
    Cache propre à cette application (les 3 apps partagent le même domaine github.io).
    Réseau d'abord : chaque déploiement est servi immédiatement ; le cache ne sert qu'hors connexion.
    Pour forcer une mise à jour sur tous les appareils : changer VERSION. */
-const VERSION = "2026-12-05-2";
+const VERSION = "2026-12-21-1";
 const PREFIX = "distrivia-workspace-";
 const CACHE = PREFIX + VERSION;
 const LEGACY = ["distrivia-ws-v1", "distrivia-ws-v2"];   // ancien cache partagé entre les 3 apps
@@ -31,7 +31,9 @@ self.addEventListener("fetch", e => {
   // uniquement les fichiers de cette application
   if (url.origin !== self.location.origin || !url.pathname.startsWith(new URL("./", self.location).pathname)) return;
   e.respondWith(
-    fetch(req).then(res => {
+    // « no-cache » : revalidation auprès du serveur (sinon le cache HTTP de GitHub Pages peut servir
+    // l'ancienne version jusqu'à 10 minutes après une mise en ligne)
+    fetch(req, { cache: "no-cache" }).then(res => {
       if (res && res.ok && res.type === "basic") {
         const copy = res.clone();
         caches.open(CACHE).then(c => c.put(req, copy)).catch(()=>{});
