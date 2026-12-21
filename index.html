@@ -1316,7 +1316,7 @@ function computeNotifications(){
   // factures impayées anciennes (>15 j)
   (S.orders||[]).forEach(o=>{
     if(o.status==="cancelled"||!o.invoiceNum) return;
-    const paid=(o.payments||[]).reduce((a,p)=>a+p.amount,0);
+    const paid=payEvents(o).reduce((a,p)=>a+(+p.amount||0),0);
     const total=(o.lines||[]).reduce((a,l)=>a+l.qty*l.price,0);
     if(total-paid>0 && o.date){
       const days=Math.floor((Date.now()-new Date(o.date).getTime())/86400000);
@@ -2662,7 +2662,7 @@ function objectiveAutoCurrent(o){
   const delivMonth = orders.filter(x=> x.delivered && String(x.date||"").slice(0,7)===m);
   if(o.source==="ca_month") return delivMonth.reduce((a,x)=> a + (x.lines||[]).reduce((s,l)=> s + (+l.qty||0)*(+l.price||0), 0), 0);
   if(o.source==="orders_month") return delivMonth.length;
-  if(o.source==="enc_month"){ let t=0; orders.forEach(x=> (x.payments||[]).forEach(p=>{ if(String(p.date||"").slice(0,7)===m) t+=(+p.amount||0); })); return t; }
+  if(o.source==="enc_month"){ let t=0; orders.forEach(x=> payEvents(x).forEach(p=>{ if(String(p.date||"").slice(0,7)===m) t+=(+p.amount||0); })); return t; }
   if(o.source==="weborders_month") return webOrdersW.filter(x=> String(x.created||"").slice(0,7)===m).length;
   return null;
 }
@@ -3038,7 +3038,19 @@ function vPerformance(){
 /* ============ TABLEAU DE BORD ANALYTIQUE (BI) ============ */
 function moneyF(n){ return Math.round(n||0).toLocaleString("fr-FR").replace(/[\s\u202f\u00a0]/g,"\u00a0"); }
 function orderTotal(o){ return (o.lines||[]).reduce((a,l)=>a+(l.qty||0)*(l.price||0),0); }
-function orderPaid(o){ return (o.payments||[]).reduce((a,p)=>a+(p.amount||0),0); }
+/* Versements réellement encaissés — même règle que Gestion (lot 2) : un versement « en attente » ne compte qu'une fois
+   confirmé (à la date de confirmation), un échec ne compte jamais ; confirmations/échecs sont des écritures à part. */
+function payEvents(o){
+  const L=(o&&o.payments)||[], out=[];
+  L.forEach(p=>{
+    if(!p || p.confirmOf!=null || p.failOf!=null) return;
+    if(p.status!=="pending"){ out.push(p); return; }
+    const c=L.find(x=>x && x.confirmOf!=null && String(x.confirmOf)===String(p.id));
+    if(c) out.push(Object.assign({}, p, { date:c.date||p.date, ts:c.ts||p.ts }));
+  });
+  return out;
+}
+function orderPaid(o){ return payEvents(o).reduce((a,p)=>a+(+p.amount||0),0); }
 function vDashboard(){
   const S=gestionState||{};
   const orders=(S.orders||[]).filter(o=>o.status!=="cancelled");
@@ -3133,7 +3145,7 @@ function distriviaAlerts(st, todayStr){
   const products = st.products||[], clients = st.clients||[];
   const P = new Map(products.map(p=>[p.id,p])), C = new Map(clients.map(c=>[c.id,c]));
   const total = o => (o.lines||[]).reduce((a,l)=>a+(+l.qty||0)*(+l.price||0),0);
-  const paid = o => (o.payments||[]).reduce((a,p)=>a+(+p.amount||0),0);
+  const paid = o => payEvents(o).reduce((a,p)=>a+(+p.amount||0),0);
   const cname = id => (C.get(id)||{}).name || "Client";
   const out = [];
   const add = (lvl, cat, title, detail, go) => out.push({ lvl, cat, title, detail, go });
