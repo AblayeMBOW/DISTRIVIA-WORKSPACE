@@ -1103,7 +1103,8 @@ async function wsEnter(u){
   const gu = users.find(x=> doc ? x.id===doc.userId : (x.authUid===u.uid || (x.role==="admin" && x.active!==false)));
   if(!gu) throw { message:"Compte non rattaché à un utilisateur de Gestion." };
   if(gu.active===false) throw { message:"Compte désactivé — voir l'administrateur." };
-  session = { userId:gu.id, name:gu.name, role:gu.role, login:gu.login };
+  // rôle : la fiche serveur staff/{uid} fait foi (la liste des utilisateurs de la base n'est qu'une copie)
+  session = { userId:gu.id, name:gu.name, role:(doc && doc.role) ? (doc.role==="admin"?"admin":(gu.role==="admin"?"staff":gu.role)) : gu.role, login:gu.login };
   wsWatchAuth(u.uid);
 }
 /* Le compte Firebase est partagé avec Gestion (même adresse) : s'il change ou se ferme ailleurs,
@@ -1156,6 +1157,22 @@ function listenWs(coll, cb){
     cb(snap.docs.map(d=>({ _id:d.id, ...d.data() })));
   }, err=>console.warn("listen "+coll+":", err && err.code));
 }
+/* Messages : quatre requêtes ciblées au lieu de toute la collection (règles v2.4).
+   Canaux pour tout le personnel ; messages privés, e-mails et signatures : expéditeur et destinataires seulement.
+   Les résultats sont fusionnés par identifiant ; chaque requête prévient seulement quand elle a répondu. */
+function listenMessages(cb){
+  if(!FB_OK) return ()=>{};
+  const me = session && session.userId;
+  const col = fdb.collection("ws_messages");
+  const qs = { chan: col.where("type","==","chan"), from: col.where("from","==",me), to: col.where("to","==",me), toList: col.where("to","array-contains",me) };
+  const parts = {}; const unsub = [];
+  const emit = ()=>{ const m = new Map(); Object.values(parts).forEach(rows=>rows.forEach(r=>m.set(r._id, r))); cb([...m.values()]); };
+  Object.entries(qs).forEach(([k,q])=>{
+    unsub.push(q.onSnapshot(snap=>{ parts[k] = snap.docs.map(d=>({ _id:d.id, ...d.data() })); if(Object.keys(parts).length===Object.keys(qs).length || k==="chan") emit(); },
+      err=>{ console.warn("messages "+k+":", err && err.code); parts[k] = parts[k]||[]; emit(); }));
+  });
+  return ()=>unsub.forEach(u=>u());
+}
 async function wsAdd(coll, row){ if(!FB_OK) return; await fbReady(); await fdb.collection(coll).doc(row.id).set(row); }
 async function wsUpdate(coll, id, patch){ if(!FB_OK) return; await fbReady(); await fdb.collection(coll).doc(id).update(patch); }
 async function wsDelete(coll, id){ if(!FB_OK) return; await fbReady(); await fdb.collection(coll).doc(id).delete(); }
@@ -1173,7 +1190,7 @@ let listenersAttached = false;
 function attachListeners(){
   if(listenersAttached || !FB_OK) return; listenersAttached = true;
   let firstMsgs=true;
-  listenWs("ws_messages", rows=>{
+  listenMessages(rows=>{
     const prevIds=new Set(wsMessages.map(m=>m._id));
     const incoming = rows.filter(m=>!prevIds.has(m._id) && m.from!==session.userId);
     wsMessages=rows;
@@ -1332,7 +1349,7 @@ function unreadCount(){
 function myTasksTodo(){ return wsTasks.filter(tk=>tk.assignee===session.userId && tk.status!=="done").length; }
 function pendingApprovals(){
   // à valider par moi : si je suis admin ou destinataire
-  return wsApprovals.filter(a=>a.status==="pending" && (isAdmin() || a.approver===session.userId)).length;
+  return wsApprovals.filter(a=>a.status==="pending" && a.requester!==session.userId && (isAdmin() || a.approver===session.userId)).length;
 }
 function updateBadges(){
   const set=(id,n)=>{ const b=el("badge-"+id); if(b){ if(n>0){ b.textContent=n; b.style.display=""; } else b.style.display="none"; } };
@@ -1906,7 +1923,7 @@ function renderChatBody(){
       const recalled=m.recalled;
       let quote="";
       if(m.replyToText){ quote=`<div class="quoted"><b>${esc(m.replyToName||"")}</b> : ${esc((m.replyToText||"").slice(0,90))}${(m.replyToText||"").length>90?"…":""}</div>`; }
-      const body = m.type==="poll" ? pollHTML(m) : `${m.text?`<div class="txt">${recalled?"Message rappelé":renderMentions(m.text)}</div>`:""}${!recalled?attachmentHTML(m):""}`;
+      const body = (m.type==="poll" || m.poll) ? pollHTML(m) : `${m.text?`<div class="txt">${recalled?"Message rappelé":renderMentions(m.text)}</div>`:""}${!recalled?attachmentHTML(m):""}`;
       const actions = recalled ? "" : `<div class="actions">
         <button title="Réagir" data-reactadd="${m.id||m._id}">${icon('plus',14)}</button>
         <button title="Répondre" data-reply="${m.id||m._id}">${icon('reply',14)}</button>
@@ -1990,8 +2007,8 @@ function pollDialog(){
     const q=el("pl-q").value.trim(); const opts=[...document.querySelectorAll(".pl-o")].map(i=>i.value.trim()).filter(Boolean);
     if(!q) return toast("Question requise"); if(opts.length<2) return toast("Au moins 2 options");
     const poll={ question:q, multi:el("pl-multi").checked, options:opts.map(t=>({text:t, votes:[]})) };
-    const base = dmWith ? { id:uid(), type:"poll", from:session.userId, to:dmWith, poll, text:"[sondage] "+q, created:nowISO() }
-                        : { id:uid(), type:"poll", channel:currentChannel, from:session.userId, poll, text:"[sondage] "+q, created:nowISO() };
+    const base = dmWith ? { id:uid(), type:"dm", from:session.userId, to:dmWith, poll, text:"[sondage] "+q, created:nowISO() }
+                        : { id:uid(), type:"chan", channel:currentChannel, from:session.userId, poll, text:"[sondage] "+q, created:nowISO() };
     if(dmWith) base.type="poll", base.to=dmWith;
     await wsAdd("ws_messages", base); closeModal(); toast("Sondage publié ✓");
   };
@@ -2220,7 +2237,7 @@ function composeEmail(opts){
   if(opts.mode==="reply" && src){ preTo=[src.from]; preSubject=(/^re\s*:/i.test(src.subject||"")?"":"Re : ")+(src.subject||""); preBody=`\n\n──────────\nLe ${frDate(src.created)}, ${userName(src.from)} a écrit :\n${(src.body||"")}`; }
   else if(opts.mode==="replyall" && src){ preTo=[src.from, ...(src.to||[])].filter(id=>id!==session.userId); preTo=[...new Set(preTo)]; preSubject=(/^re\s*:/i.test(src.subject||"")?"":"Re : ")+(src.subject||""); preBody=`\n\n──────────\nLe ${frDate(src.created)}, ${userName(src.from)} a écrit :\n${(src.body||"")}`; }
   else if(opts.mode==="forward" && src){ preSubject=(/^tr\s*:/i.test(src.subject||"")?"":"Tr : ")+(src.subject||""); preBody=`\n\n──────────\nMessage transféré — de ${userName(src.from)}, le ${frDate(src.created)} :\n${(src.body||"")}`; }
-  else if(opts.mode==="draft" && src){ preTo=src.to||[]; preSubject=src.subject||""; preBody=src.body||""; draftId=src._id; }
+  else if(opts.mode==="draft" && src){ preTo=src.draftTo||src.to||[]; preSubject=src.subject||""; preBody=src.body||""; draftId=src._id; }
   const sig=sigOf(session.userId);
   openModal(`<div class="row" style="justify-content:space-between"><h3>${icon('send',16)} ${opts.mode==='draft'?'Brouillon':'Nouveau message'}</h3><button class="x" onclick="closeModal()">×</button></div>
     <label>Destinataires</label>
@@ -2248,13 +2265,14 @@ function composeEmail(opts){
     if(!to.length) return toast("Choisissez au moins un destinataire");
     if(!subject && !body.trim()) return toast("Ajoutez un objet ou un message");
     const row={ id: draftId||uid(), type:"email", from:session.userId, to, subject, body, signature:sig, readBy:[], flaggedBy:[], created:nowISO() };
-    if(draftId){ await wsUpdate("ws_messages", draftId, {...row, draft:false}); }
+    if(draftId){ await wsUpdate("ws_messages", draftId, {...row, draft:false, draftTo:null}); }
     else { await wsAdd("ws_messages", row); }
     closeModal(); emailFolder="sent"; activeEmail=row.id; toast("Email envoyé ✓"); renderMain();
   };
   el("cm-draft").onclick=async ()=>{
     const {to,subject,body}=gather();
-    const row={ id: draftId||uid(), type:"email", draft:true, from:session.userId, to, subject, body, signature:sig, readBy:[], flaggedBy:[], created:nowISO() };
+    // brouillon : destinataires gardés à part (draftTo) — personne d'autre que l'auteur ne peut le lire avant l'envoi
+    const row={ id: draftId||uid(), type:"email", draft:true, from:session.userId, draftTo:to, subject, body, signature:sig, readBy:[], flaggedBy:[], created:nowISO() };
     if(draftId){ await wsUpdate("ws_messages", draftId, row); } else { await wsAdd("ws_messages", row); }
     closeModal(); emailFolder="drafts"; toast("Brouillon enregistré ✓"); renderMain();
   };
@@ -2554,7 +2572,7 @@ function vApprovals(){
         <td>${a.approver?esc(userName(a.approver)):'<span class="muted">tout admin</span>'}</td>
         <td><span class="pill ${a.status}">${apprStatus(a.status)}</span>${a.decidedBy?`<div class="muted" style="font-size:11px">par ${esc(userName(a.decidedBy))}</div>`:""}${a.decisionNote?`<div class="muted" style="font-size:11px">"${esc(a.decisionNote)}"</div>`:""}</td>
         <td class="muted">${timeAgo(a.created)}</td>
-        <td>${a.status==="pending"&&(isAdmin()||a.approver===session.userId)?`<div class="row"><button class="btn v sm" data-aok="${a._id}">${icon("check",14)}</button><button class="btn r sm" data-ano="${a._id}">${icon("x",14)}</button></div>`:""}</td>
+        <td>${a.status==="pending"&&(isAdmin()||a.approver===session.userId)&&a.requester!==session.userId?`<div class="row"><button class="btn v sm" data-aok="${a._id}">${icon("check",14)}</button><button class="btn r sm" data-ano="${a._id}">${icon("x",14)}</button></div>`:""}</td>
       </tr>`).join("")}
     </table></div>` : `<p class="empty">Aucune validation ${apprFilter==='pending'?'en attente':''}.</p>`}
   </div>`;
@@ -2726,7 +2744,7 @@ function vLeave(){
   ${isAdmin()?`<div class="panel"><h3>${icon("approve")} Demandes à traiter (${toReview.length})</h3>
     ${toReview.length? `<div class="tablewrap"><table><tr><th>Employé</th><th>Type</th><th>Période</th><th>Motif</th><th></th></tr>
       ${toReview.map(l=>`<tr><td><b>${esc(userName(l.user))}</b></td><td class="muted">${esc(l.type)}</td><td>${frDate(l.from)} → ${frDate(l.to)}</td><td class="muted">${esc(l.reason||"—")}</td>
-        <td><div class="row"><button class="btn v sm" data-lvok="${l._id}">Approuver</button><button class="btn r sm" data-lvno="${l._id}">Refuser</button></div></td></tr>`).join("")}
+        <td>${l.user===session.userId?`<span class="muted" style="font-size:12px">Votre demande : un autre administrateur décide</span>`:`<div class="row"><button class="btn v sm" data-lvok="${l._id}">Approuver</button><button class="btn r sm" data-lvno="${l._id}">Refuser</button></div>`}</td></tr>`).join("")}
     </table></div>` : `<p class="empty">Aucune demande en attente.</p>`}
   </div>`:""}`;
 }
@@ -2827,7 +2845,7 @@ function bindAttendance(){
 /* ============ NOTES DE FRAIS ============ */
 let expFilter = "me";
 const EXP_CATS = ["Transport","Carburant","Restauration","Fournitures","Hébergement","Autre"];
-function pendingExpenses(){ return wsExpenses.filter(e=>e.status==="pending").length; }
+function pendingExpenses(){ return wsExpenses.filter(e=>e.status==="pending" && e.userId!==session.userId).length; }
 function expStatus(s){ return {pending:"En attente",approved:"Approuvée",rejected:"Refusée"}[s]||s; }
 
 function vExpenses(){
@@ -2865,7 +2883,7 @@ function vExpenses(){
         ${expFilter!=='me'?`<td>${esc(userName(e.userId))}</td>`:''}
         <td>${e.receipt?`<button class="btn ghost sm" data-exprec="${e._id}">Voir</button>`:'<span class="muted">—</span>'}</td>
         <td><span class="pill ${e.status}">${expStatus(e.status)}</span>${e.decidedBy?`<div class="muted" style="font-size:11px">par ${esc(userName(e.decidedBy))}</div>`:""}${e.decisionNote?`<div class="muted" style="font-size:11px">"${esc(e.decisionNote)}"</div>`:""}</td>
-        <td>${e.status==="pending"&&isAdmin()?`<div class="row"><button class="btn v sm" data-expok="${e._id}">${icon("check",14)}</button><button class="btn r sm" data-expno="${e._id}">${icon("x",14)}</button></div>`:(e.status==="pending"&&e.userId===session.userId?`<button class="btn r sm" data-expdel="${e._id}">${icon("x",14)}</button>`:"")}</td>
+        <td>${e.status==="pending"&&isAdmin()&&e.userId!==session.userId?`<div class="row"><button class="btn v sm" data-expok="${e._id}">${icon("check",14)}</button><button class="btn r sm" data-expno="${e._id}">${icon("x",14)}</button></div>`:(e.status==="pending"&&(e.userId===session.userId||isAdmin())?`<button class="btn r sm" data-expdel="${e._id}">${icon("x",14)}</button>`:"")}</td>
       </tr>`).join("")}
     </table></div>`:`<p class="empty">Aucune note de frais ${expFilter==='pending'?'à traiter':''}.</p>`}
   </div>`;
