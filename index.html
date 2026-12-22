@@ -1105,7 +1105,86 @@ async function wsEnter(u){
   if(gu.active===false) throw { message:"Compte désactivé — voir l'administrateur." };
   // rôle : la fiche serveur staff/{uid} fait foi (la liste des utilisateurs de la base n'est qu'une copie)
   session = { userId:gu.id, name:gu.name, role:(doc && doc.role) ? (doc.role==="admin"?"admin":(gu.role==="admin"?"staff":gu.role)) : gu.role, login:gu.login };
-  wsWatchAuth(u.uid);
+  session.fiche = doc; session.droits = droitsFiche(doc, gu);
+  gestionState = filtrerGestion(gestionState||{});      // première lecture faite avant de connaître les droits
+  wsWatchAuth(u.uid); wsWatchStaff(u.uid);
+}
+/* ===== P1-7 — droits par module, les mêmes que dans Gestion =====
+   Aucun réglage propre au Workspace : on lit les droits cochés dans Gestion → Employés (fiche serveur staff/{uid}).
+   Un droit absent est refusé. L'administrateur a tout.
+   LIMITE : filtrage fait par l'application. Tant que la base de Gestion est lisible par tout le personnel dans les
+   règles Firestore, un employé averti peut encore la lire hors de l'écran. */
+const WS_DROITS = {
+  // droit Workspace : [droits historiques de Gestion, permissions du référentiel] — un seul suffit
+  finance:  [["control","accounting","monitoring"], ["rapports.consulter","comptabilite.consulter"]],
+  caisse:   [["cash_view","accounting","control"], ["caisse.consulter","comptabilite.consulter"]],
+  creances: [["orders_create","orders_pay","clients_manage","clients_edit","cash_view","accounting","control"], ["commandes.creer","ENCASH","clients.creer","clients.modifier","encaissements.consulter","comptabilite.consulter"]],
+  prix:     [["products_manage","control","accounting"], ["MANAGE_PRICES","rapports.consulter","comptabilite.consulter"]],
+  ventes:   [["orders_create","control","monitoring"], ["commandes.creer","rapports.consulter"]],
+  rh:       [["hr"], ["rh.consulter"]]
+};
+/* même règle que can() dans Gestion : la fiche serveur fait foi ; la copie de la base ne peut que retirer */
+function droitsFiche(doc, gu){
+  if(doc && Array.isArray(doc.permissions)) return { permissions:doc.permissions.slice() };
+  const base=(gu&&gu.perms)||{}, srv=(doc && doc.perms && typeof doc.perms==="object") ? doc.perms : null, perms={};
+  Object.keys(base).forEach(k=>{ if(base[k]===true && (!srv || srv[k]===true)) perms[k]=true; });
+  return { perms };
+}
+function wsPeut(d){
+  if(!session) return false;
+  if(session.role==="admin") return true;
+  const def=WS_DROITS[d], a=session.droits||{}; if(!def) return false;
+  return Array.isArray(a.permissions) ? def[1].some(k=>a.permissions.includes(k)) : def[0].some(k=>(a.perms||{})[k]===true);
+}
+const VUE_DROIT = { dashboard:"finance", crm:"creances" };        // les autres écrans restent ouverts à toute l'équipe
+const wsVoit = v => !VUE_DROIT[v] || wsPeut(VUE_DROIT[v]);
+const ALERTE_DROIT = { Encaissement:"creances", Clients:"creances", Prix:"prix", Caisse:"caisse", Objectifs:"finance" };
+function wsAlertes(){ return gestionState ? distriviaAlerts(gestionState, today()).filter(a=>!ALERTE_DROIT[a.cat] || wsPeut(ALERTE_DROIT[a.cat])) : []; }
+const OBJ_DROIT = { ca_month:"finance", enc_month:"finance" };
+const objVisible = o => !OBJ_DROIT[o.source] || wsPeut(OBJ_DROIT[o.source]);
+const concerne = (...ids) => isAdmin() || ids.some(i=>i!=null && String(i)===String(session.userId));
+const ORDER_SANS_MONTANT=["id","num","date","clientId","status","delivered","deliveredDate","deliveryMode","dlv","shipments","returns","lines"];
+function sansMontants(v){
+  if(Array.isArray(v)) return v.map(sansMontants);
+  if(!v || typeof v!=="object") return v;
+  const o={}; Object.keys(v).forEach(k=>{ if(!/price|amount|refund|cost|total|remise|discount/i.test(k)) o[k]=sansMontants(v[k]); }); return o;
+}
+/* Ne garde en mémoire que ce que les droits permettent d'afficher : un écran oublié n'a rien à montrer. */
+function filtrerGestion(st){
+  if(!session || session.role==="admin") return st;
+  const o=Object.assign({}, st);
+  ["suppliers","purchases","quotes","campaigns","employees","promos","cashMoves","stockMoves"].forEach(k=>{ o[k]=[]; });   // jamais affichés ici
+  if(!wsPeut("caisse")){
+    o.cashSessions=[]; o.logs=[];
+    // seule trace utile à l'employé : sa note de frais a été remboursée
+    o.expenses=(st.expenses||[]).filter(x=>x && x.wsId!=null).map(x=>({ id:x.id, wsId:x.wsId, amount:x.amount, date:x.date, method:x.method }));
+  }
+  if(!wsPeut("finance")) o.objectives={};
+  if(!wsPeut("prix")) o.products=(st.products||[]).map(p=>{ const q=Object.assign({}, p); delete q.cost; return q; });
+  if(!wsPeut("creances") && !wsPeut("finance"))            // livraisons : quantités et étapes, aucun montant
+    o.orders=(st.orders||[]).map(x=>{ const q={}; ORDER_SANS_MONTANT.forEach(k=>{ if(x[k]!==undefined) q[k]=sansMontants(x[k]); }); return q; });
+  return o;
+}
+/* Recalcule rôle et droits (fiche serveur + copie de la base) ; renvoie true s'ils ont changé */
+function majDroits(){
+  if(!session || !session.fiche) return false;              // propriétaire sans fiche : administrateur
+  const avant=JSON.stringify([session.role, session.droits]), gu=userById(session.userId);
+  session.role = session.fiche.role==="admin" ? "admin" : (gu && gu.role!=="admin" ? gu.role : "staff");
+  session.droits = droitsFiche(session.fiche, gu);
+  return JSON.stringify([session.role, session.droits])!==avant;
+}
+/* droits retirés ou ajoutés par l'administrateur : appliqués tout de suite, sans reconnexion */
+let _wsStaffStop = null;
+function wsWatchStaff(uid){
+  if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
+  _wsStaffStop = fdb.collection("staff").doc(uid).onSnapshot(d=>{
+    if(!session || !d.exists) return;
+    if(d.data().active===false){ logout(); const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">Accès désactivé — voir l'administrateur.</div>`; return; }
+    session.fiche=d.data();
+    if(!majDroits()) return;
+    gestionState=filtrerGestion(gestionState||{}); render();                          // un retrait s'applique sans attendre
+    loadGestion().then(()=>{ if(session) render(); }).catch(e=>console.warn("droits :", e && e.message));   // un ajout demande une relecture
+  }, err=>console.warn("suivi des droits :", err && err.code));
 }
 /* Le compte Firebase est partagé avec Gestion (même adresse) : s'il change ou se ferme ailleurs,
    on verrouille le Workspace et on demande de se reconnecter. */
@@ -1157,13 +1236,13 @@ async function loadGestion(){
       const sh = await fdb.collection("erp_shards").get();
       sh.docs.forEach(d=>{ const sec=d.id.slice(0,d.id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ st[sec]=st[sec].concat(JSON.parse(d.data().items||"[]")); }catch(e){} });
       SECTIONS.forEach(sec=>st[sec].sort((a,b)=>(typeof a.id==="number"&&typeof b.id==="number")?a.id-b.id:String(a.id).localeCompare(String(b.id))));
-      gestionState = st; users = st.users||[];
+      users = st.users||[]; const chg = majDroits(); gestionState = filtrerGestion(st); if(chg) setTimeout(()=>{ if(session) render(); }, 0);
     }catch(e){ console.warn("erp:", e); }
     return;
   }
   const snap = await fdb.collection("distrivia").doc("etat").get();
   if(snap.exists){
-    try{ gestionState = JSON.parse(snap.data().blob||"{}"); users = gestionState.users||[]; }catch(e){ console.warn("blob:",e); }
+    try{ gestionState = filtrerGestion(JSON.parse(snap.data().blob||"{}")); users = gestionState.users||[]; }catch(e){ console.warn("blob:",e); }
   }
 }
 // Écoute temps réel d'une collection ws_*
@@ -1307,7 +1386,8 @@ function bindLogin(){
   el("lg-pass").onkeydown = e=>{ if(e.key==="Enter") go(); };
 }
 function logout(){
-  session=null; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
+  if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
+  session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
   listenersAttached=false; clearInterval(presenceTimer); render();
 }
@@ -1331,7 +1411,7 @@ function computeNotifications(){
   // commandes web en attente
   // (les commandes web vivent dans portal_orders, pas dans le blob — on compte via Gestion si présent)
   // factures impayées anciennes (>15 j)
-  (S.orders||[]).forEach(o=>{
+  if(wsPeut("creances")) (S.orders||[]).forEach(o=>{
     if(o.status==="cancelled"||!o.invoiceNum) return;
     const reste=DistriviaCalcul.orderDue(o), total=reste, paid=0;   // reste dû, retours et remboursements compris (P1-2)
     if(reste>0 && o.date){
@@ -1426,7 +1506,7 @@ function render(){
     <aside class="sidebar ${sbOpen?'open':''}" id="sidebar">
       <div class="sb-logo"><span class="logo-mark">${logoMark(40)}</span><div><div class="wm">DISTRIVIA</div><div class="bar"></div><div class="sub">WORKSPACE</div></div></div>
       <nav class="sb-nav">
-        ${NAV.map(n=>`<button data-nav="${n[0]}" class="${view===n[0]?'active':''}"><span class="ico">${icon(n[2])}</span>${n[1]}<span class="badge" id="badge-${n[0]}" style="display:none"></span></button>`).join("")}
+        ${NAV.filter(n=>wsVoit(n[0])).map(n=>`<button data-nav="${n[0]}" class="${view===n[0]?'active':''}"><span class="ico">${icon(n[2])}</span>${n[1]}<span class="badge" id="badge-${n[0]}" style="display:none"></span></button>`).join("")}
       </nav>
       <div class="sb-foot">
         <div class="status-pick">
@@ -1550,7 +1630,7 @@ function vMobileHome(){
     </div>
   </div>
   <div class="m-grid">
-    ${M_TILES.map(t=>{ const b=mBadge(t[0]); return `<button class="m-tile" data-mgo="${t[0]}"><span class="m-tile-ic">${icon(t[2],26)}${b>0?`<span class="m-tile-badge">${b>9?'9+':b}</span>`:""}</span><span class="m-tile-lab">${t[1]}</span></button>`; }).join("")}
+    ${M_TILES.filter(t=>wsVoit(t[0])).map(t=>{ const b=mBadge(t[0]); return `<button class="m-tile" data-mgo="${t[0]}"><span class="m-tile-ic">${icon(t[2],26)}${b>0?`<span class="m-tile-badge">${b>9?'9+':b}</span>`:""}</span><span class="m-tile-lab">${t[1]}</span></button>`; }).join("")}
   </div>`;
 }
 function bindMobileHome(){
@@ -1565,7 +1645,7 @@ function openMobileMenu(){
     </div>
     <div class="m-sheet-sec">Toutes les sections</div>
     <div class="m-sheet-list">
-      ${M_TILES.map(t=>{ const b=mBadge(t[0]); return `<button class="m-sheet-item" data-mgo2="${t[0]}">${icon(t[2],18)}<span style="flex:1">${VIEW_TITLES[t[0]]||t[1]}</span>${b>0?`<span class="badge" style="position:static">${b}</span>`:""}</button>`; }).join("")}
+      ${M_TILES.filter(t=>wsVoit(t[0])).map(t=>{ const b=mBadge(t[0]); return `<button class="m-sheet-item" data-mgo2="${t[0]}">${icon(t[2],18)}<span style="flex:1">${VIEW_TITLES[t[0]]||t[1]}</span>${b>0?`<span class="badge" style="position:static">${b}</span>`:""}</button>`; }).join("")}
     </div>
     <div class="m-sheet-sec">Réglages</div>
     <div class="m-sheet-list">
@@ -1601,7 +1681,7 @@ function openCmdK(){
 function renderCmdK(q){
   const res=el("cmdk-res"); if(!res) return;
   const ql=q.toLowerCase();
-  if(!ql){ res.innerHTML=`<div class="cmdk-sec">Accès rapide</div>`+NAV.map(n=>`<div class="cmdk-item" data-cmd="nav:${n[0]}"><span class="ci">${icon(n[2],16)}</span><span class="ct">${n[1]}</span></div>`).join(""); bindCmdK(); return; }
+  if(!ql){ res.innerHTML=`<div class="cmdk-sec">Accès rapide</div>`+NAV.filter(n=>wsVoit(n[0])).map(n=>`<div class="cmdk-item" data-cmd="nav:${n[0]}"><span class="ci">${icon(n[2],16)}</span><span class="ct">${n[1]}</span></div>`).join(""); bindCmdK(); return; }
   const out=[];
   // collègues
   users.filter(u=>u.active!==false && u.name.toLowerCase().includes(ql)).slice(0,4).forEach(u=> out.push({sec:"Collègues", ic:"users", t:u.name, m:u.role==="admin"?"Admin":"Employé", cmd:"dm:"+u.id}));
@@ -1635,7 +1715,8 @@ window.toggleSb=toggleSb;
 function renderMain(){
   const c=el("content"); if(!c) return;
   const t=el("view-title"); if(t) t.textContent=VIEW_TITLES[view]||"";
-  if(view==="home"){ if(isMobile()){ c.innerHTML=vMobileHome(); bindMobileHome(); } else { c.innerHTML=vHome(); bindHomeQuick(); } }
+  if(!wsVoit(view)) c.innerHTML=`<div class="panel" id="ws-reserve"><h3>${icon("approve")} Accès réservé</h3><p class="empty">Votre profil ne donne pas accès à cet écran. Un administrateur peut l'ouvrir dans Gestion → Employés.</p></div>`;
+  else if(view==="home"){ if(isMobile()){ c.innerHTML=vMobileHome(); bindMobileHome(); } else { c.innerHTML=vHome(); bindHomeQuick(); } }
   else if(view==="feed"){ c.innerHTML=vFeed(); bindFeed(); }
   else if(view==="dashboard"){ c.innerHTML=vDashboard(); }
   else if(view==="wiki"){ c.innerHTML=vWiki(); bindWiki(); }
@@ -1674,7 +1755,7 @@ function confirmDialog(msg, cb, opts){
 /* ============ ACCUEIL — récap quotidien ============ */
 /* ===== Cockpit ventes web (commandes & devis du portail, temps réel) ===== */
 function webSalesPanel(){
-  if(!webOrdersW.length && !webDevisW.length) return "";
+  if(!wsPeut("ventes") || (!webOrdersW.length && !webDevisW.length)) return "";
   const m = today().slice(0,7);
   const ordersM = webOrdersW.filter(o=>(o.created||"").slice(0,7)===m);
   const newOrders = webOrdersW.filter(o=>o.status==="new").length;
@@ -1702,7 +1783,7 @@ function vHome(){
   const approvals = wsApprovals.filter(a=>a.status==="pending" && (isAdmin()||a.approver===session.userId));
   const notifs = computeNotifications();
   const pinnedAnn = wsAnnouncements.filter(a=>!["meeting","wiki","crm","delivery","decision"].includes(a.type)).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1)).slice(0,3);
-  const activeObj = wsObjectives.filter(o=>o.active!==false).slice(0,3);
+  const activeObj = wsObjectives.filter(o=>o.active!==false && objVisible(o)).slice(0,3);
   return `
   <div class="panel" style="background:linear-gradient(135deg,#0F2A4A,#1B3D63);color:#fff;border:none">
     <h2 style="margin-bottom:4px">${greet}, ${esc(session.name.split(" ")[0])}</h2>
@@ -1712,7 +1793,7 @@ function vHome(){
     <div class="stat t"><div class="v">${myTasks.length}</div><div class="l">Mes tâches en cours</div></div>
     <div class="stat r"><div class="v">${myTasksToday.length}</div><div class="l">À faire aujourd'hui</div></div>
     <div class="stat y"><div class="v">${approvals.length}</div><div class="l">Validations en attente</div></div>
-    ${(()=>{ const al=(typeof gestionState==="object"&&gestionState)?distriviaAlerts(gestionState, today()):[]; const n=notifs.length+al.filter(x=>x.lvl!=="info").length; return `<div class="stat ${(notifs.some(x=>x.urgent)||al.some(x=>x.lvl==="crit"))?'r':'v'}"><div class="v">${n}</div><div class="l">Alertes</div></div>`; })()}
+    ${(()=>{ const al=wsAlertes(); const n=notifs.length+al.filter(x=>x.lvl!=="info").length; return `<div class="stat ${(notifs.some(x=>x.urgent)||al.some(x=>x.lvl==="crit"))?'r':'v'}"><div class="v">${n}</div><div class="l">Alertes</div></div>`; })()}
   </div>
   ${wsAlertsPanel()}
   ${webSalesPanel()}
@@ -1772,7 +1853,7 @@ function buildActivityFeed(){
     if(tk.doneAt) push(tk.doneAt, "tasks", "check", "var(--vert)", `<b>${esc(userName(tk.doneBy||tk.assignee))}</b> a terminé la tâche « ${esc(tk.title)} » ✓`);
   });
   wsApprovals.forEach(a=>{
-    push(a.created, "validations", "approve", "var(--jaune,#C9962B)", `<b>${esc(userName(a.requester))}</b> a soumis une demande : « ${esc(a.title)} »${a.amount?` (${(+a.amount).toLocaleString("fr-FR")} F)`:""}`);
+    push(a.created, "validations", "approve", "var(--jaune,#C9962B)", `<b>${esc(userName(a.requester))}</b> a soumis une demande : « ${esc(a.title)} »${a.amount&&concerne(a.requester,a.approver)?` (${(+a.amount).toLocaleString("fr-FR")} F)`:""}`);
     if(a.decidedAt) push(a.decidedAt, "validations", a.status==="approved"?"check":"x", a.status==="approved"?"var(--vert)":"var(--rouge)", `<b>${esc(userName(a.decidedBy))}</b> a ${a.status==="approved"?"approuvé":"refusé"} « ${esc(a.title)} »`);
   });
   wsAnnouncements.forEach(a=>{
@@ -1780,17 +1861,17 @@ function buildActivityFeed(){
     if(["wiki","crm","delivery","decision"].includes(a.type)) return;
     push(a.created, "equipe", "megaphone", "var(--terra)", `<b>${esc(userName(a.author))}</b> a publié l'annonce « ${esc(a.title)} »`);
   });
-  wsLeave.forEach(l=>{
+  wsLeave.filter(l=>wsPeut("rh")||concerne(l.user)).forEach(l=>{
     push(l.created, "rh", "leave", "var(--bleu)", `<b>${esc(userName(l.user))}</b> a demandé un congé du ${frDate(l.from)} au ${frDate(l.to)}`);
     if(l.decidedAt) push(l.decidedAt, "rh", l.status==="approved"?"check":"x", l.status==="approved"?"var(--vert)":"var(--rouge)", `<b>${esc(userName(l.decidedBy))}</b> a ${l.status==="approved"?"approuvé":"refusé"} le congé de <b>${esc(userName(l.user))}</b>`);
   });
-  wsExpenses.forEach(x=>{
+  wsExpenses.filter(x=>wsPeut("caisse")||concerne(x.userId)).forEach(x=>{
     push(x.created, "rh", "receipt", "var(--bleu)", `<b>${esc(x.name||userName(x.userId))}</b> a soumis une note de frais de <b>${(+x.amount||0).toLocaleString("fr-FR")} F</b> (${esc(x.category||"")})`);
     if(x.decidedAt) push(x.decidedAt, "rh", x.status==="approved"?"check":"x", x.status==="approved"?"var(--vert)":"var(--rouge)", `<b>${esc(userName(x.decidedBy))}</b> a ${x.status==="approved"?"approuvé":"refusé"} la note de frais de <b>${esc(x.name||userName(x.userId))}</b>`);
   });
   wsObjectives.forEach(o=> push(o.created, "equipe", "target", "var(--terra)", `Nouvel objectif d'équipe : « ${esc(o.title)} »`));
-  webOrdersW.forEach(o=> push(o.created, "ventes", "box", "var(--vert)", `Nouvelle commande web <b>${esc(o.ref||"")}</b> de <b>${esc(o.client_name||"client")}</b> (${(o.items||[]).length} article${(o.items||[]).length>1?"s":""})`));
-  webDevisW.forEach(d=> push(d.created, "ventes", "send", "var(--terra)", `${d.kind==="nego"?"Demande de négociation tarifaire":"Demande de devis"} de <b>${esc(d.client_name||"client")}</b>`));
+  if(wsPeut("ventes")) webOrdersW.forEach(o=> push(o.created, "ventes", "box", "var(--vert)", `Nouvelle commande web <b>${esc(o.ref||"")}</b> de <b>${esc(o.client_name||"client")}</b> (${(o.items||[]).length} article${(o.items||[]).length>1?"s":""})`));
+  if(wsPeut("ventes")) webDevisW.forEach(d=> push(d.created, "ventes", "send", "var(--terra)", `${d.kind==="nego"?"Demande de négociation tarifaire":"Demande de devis"} de <b>${esc(d.client_name||"client")}</b>`));
   ev.sort((a,b)=> a.at<b.at?1:-1);
   return ev.slice(0,80);
 }
@@ -2582,7 +2663,7 @@ function vApprovals(){
     ${mine.length? `<div class="tablewrap"><table>
       <tr><th>Objet</th><th>Type</th><th>Demandeur</th><th>Validateur</th><th>Statut</th><th>Date</th><th></th></tr>
       ${mine.map(a=>`<tr>
-        <td><b>${esc(a.title)}</b>${a.amount?`<div class="muted" style="font-size:11px">${(+a.amount).toLocaleString("fr-FR").replace(/[\s\u202f\u00a0]/g," ")} F</div>`:""}${a.note?`<div class="muted" style="font-size:11px">${esc(a.note)}</div>`:""}</td>
+        <td><b>${esc(a.title)}</b>${a.amount&&concerne(a.requester,a.approver)?`<div class="muted" style="font-size:11px">${(+a.amount).toLocaleString("fr-FR").replace(/[\s\u202f\u00a0]/g," ")} F</div>`:""}${a.note&&concerne(a.requester,a.approver)?`<div class="muted" style="font-size:11px">${esc(a.note)}</div>`:""}</td>
         <td class="muted">${esc(apprType(a.kind))}</td>
         <td>${esc(userName(a.requester))}</td>
         <td>${a.approver?esc(userName(a.approver)):'<span class="muted">tout admin</span>'}</td>
@@ -2691,7 +2772,7 @@ function vObjectives(){
   return `
   ${isAdmin()?`<div class="row" style="justify-content:flex-end;margin-bottom:14px"><button class="btn b" id="obj-new">+ Nouvel objectif</button></div>`:""}
   <div class="grid g2">
-  ${list.length? list.map(o=>{ const cur=objCurrent(o); const auto=o.source&&o.source!=="manual"; const pct=o.target>0?Math.min(100,Math.round(cur/o.target*100)):0; const cls=pct>=80?"":pct>=40?"warn":"bad";
+  ${list.length? list.map(o=>{ if(!objVisible(o)) return `<div class="panel"><h3 style="margin:0">${icon("target",16)} ${esc(o.title)}</h3><p class="muted" style="font-size:13px;margin-top:10px">Montants réservés aux profils finance et pilotage.</p></div>`; const cur=objCurrent(o); const auto=o.source&&o.source!=="manual"; const pct=o.target>0?Math.min(100,Math.round(cur/o.target*100)):0; const cls=pct>=80?"":pct>=40?"warn":"bad";
     return `<div class="panel">
       <div class="row" style="justify-content:space-between"><h3 style="margin:0">${icon("target",16)} ${esc(o.title)} ${auto?`<span class="obj-auto-badge" title="${esc(OBJ_SOURCES[o.source]||"")}">⟳ auto</span>`:""}</h3>${isAdmin()?`<button class="btn ghost sm" data-objedit="${o._id}">Modifier</button>`:""}</div>
       <div style="display:flex;justify-content:space-between;font-size:13px;margin:10px 0 5px"><span class="muted">${cur.toLocaleString("fr-FR")} / ${(o.target||0).toLocaleString("fr-FR")} ${esc(o.unit||"")}</span><b>${pct}%</b></div>
@@ -2867,6 +2948,7 @@ function pendingExpenses(){ return wsExpenses.filter(e=>e.status==="pending" && 
 function expStatus(s){ return {pending:"En attente",approved:"Approuvée",rejected:"Refusée"}[s]||s; }
 
 function vExpenses(){
+  if(!isAdmin()) expFilter="me";
   const list=wsExpenses.filter(e=> expFilter==="me" ? e.userId===session.userId : expFilter==="pending" ? e.status==="pending" : true)
     .sort((a,b)=>a.created<b.created?1:-1);
   const myApproved=wsExpenses.filter(e=>e.userId===session.userId && e.status==="approved").reduce((a,e)=>a+(+e.amount||0),0);
@@ -2966,7 +3048,7 @@ function calEvents(){
     // étale sur la période
     let d=new Date(l.from), end=new Date(l.to);
     let guard=0;
-    while(d<=end && guard<60){ add(d.toISOString().slice(0,10),"leave",userName(l.user)+" — "+l.type); d.setDate(d.getDate()+1); guard++; }
+    while(d<=end && guard<60){ add(d.toISOString().slice(0,10),"leave",userName(l.user)+" — "+(wsPeut("rh")||concerne(l.user)?l.type:"Absent")); d.setDate(d.getDate()+1); guard++; }
   });
   wsAnnouncements.filter(a=>a.type==="meeting").forEach(a=> add(a.created,"meet",a.title||"Réunion"));
   return ev;
@@ -3395,7 +3477,7 @@ function distriviaAlerts(st, todayStr){
 }
 
 function wsAlertsPanel(){
-  const list = (typeof gestionState==="object" && gestionState) ? distriviaAlerts(gestionState, today()) : [];
+  const list = wsAlertes();
   const C={crit:"#A33B3B",warn:"#B7791F",info:"#0F2A4A"};
   if(!list.length) return "";
   return `<div class="panel"><h3>${icon("bell")} Alertes de l'activité <span class="muted" style="font-weight:500;font-size:12px">(${list.length})</span></h3>
