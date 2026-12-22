@@ -1316,9 +1316,8 @@ function computeNotifications(){
   // factures impayées anciennes (>15 j)
   (S.orders||[]).forEach(o=>{
     if(o.status==="cancelled"||!o.invoiceNum) return;
-    const paid=payEvents(o).reduce((a,p)=>a+(+p.amount||0),0);
-    const total=(o.lines||[]).reduce((a,l)=>a+l.qty*l.price,0);
-    if(total-paid>0 && o.date){
+    const reste=DistriviaCalcul.orderDue(o), total=reste, paid=0;   // reste dû, retours et remboursements compris (P1-2)
+    if(reste>0 && o.date){
       const days=Math.floor((Date.now()-new Date(o.date).getTime())/86400000);
       if(days>=15) out.push({ic:icon("money",18), urgent:days>=30, txt:`Facture <b>${esc(o.invoiceNum)}</b> impayée depuis ${days} j — reste ${(total-paid).toLocaleString("fr-FR").replace(/[\s\u202f\u00a0]/g," ")} F`, go:"notifications"});
     }
@@ -3037,48 +3036,191 @@ function vPerformance(){
 
 /* ============ TABLEAU DE BORD ANALYTIQUE (BI) ============ */
 function moneyF(n){ return Math.round(n||0).toLocaleString("fr-FR").replace(/[\s\u202f\u00a0]/g,"\u00a0"); }
-function orderTotal(o){ return (o.lines||[]).reduce((a,l)=>a+(l.qty||0)*(l.price||0),0); }
-/* Versements réellement encaissés — même règle que Gestion (lot 2) : un versement « en attente » ne compte qu'une fois
-   confirmé (à la date de confirmation), un échec ne compte jamais ; confirmations/échecs sont des écritures à part. */
-function payEvents(o){
-  const L=(o&&o.payments)||[], out=[];
-  L.forEach(p=>{
-    if(!p || p.confirmOf!=null || p.failOf!=null) return;
-    if(p.status!=="pending"){ out.push(p); return; }
-    const c=L.find(x=>x && x.confirmOf!=null && String(x.confirmOf)===String(p.id));
-    if(c) out.push(Object.assign({}, p, { date:c.date||p.date, ts:c.ts||p.ts }));
-  });
-  return out;
-}
-function orderPaid(o){ return payEvents(o).reduce((a,p)=>a+(+p.amount||0),0); }
+/*<<DISTRIVIA-CALCUL>> ne pas modifier ici : source partage/distrivia-calcul.js */
+/* ===== DISTRIVIA — module de calcul partagé (P1-2) =====
+   SOURCE UNIQUE. Copié tel quel dans Gestion et Workspace par tools/sync-calcul.mjs (entre les balises
+   DISTRIVIA-CALCUL) ; le test t43 vérifie que les copies sont identiques et donnent les mêmes chiffres.
+   Fonctions pures : aucune variable globale, aucun accès réseau. Montants FCFA entiers, arrondis à la ligne.
+
+   Définitions validées par la Direction le 22/12/2026 :
+   - Chiffre d'affaires = marchandise LIVRÉE, nette des retours, hors commandes annulées.
+     Une commande livrée en partie compte au fil des envois, à la date de chaque envoi ;
+     un retour (avoir) se déduit à sa date. Une commande livrée avant le 22/12 (sans envois enregistrés)
+     compte en entier à la date de la commande, comme avant.
+   - Commandes prises = montant net des commandes non annulées, à la date de la commande (livrées ou non).
+   - Encaissé = versements réellement reçus (en attente : à la confirmation ; échec : jamais), contrepassations
+     et remboursements déduits, à leur date ; commandes annulées comprises (l'argent a bougé).
+   - Reste dû = net − (encaissé − remboursé), commandes non annulées.
+   - Créance = reste dû sur la marchandise LIVRÉE : commande livrée → reste dû ; livrée en partie →
+     max(0, livré net − encaissé net) ; pas encore livrée → aucune créance (un acompte n'est pas une dette du client). */
+var DistriviaCalcul = (function(){
+  "use strict";
+  const VERSION = "2026-12-22-1";
+  const num = v => (+v || 0);
+  const lineAmt       = l => Math.round(num(l.qty) * num(l.price));
+  const orderGross    = o => ((o && o.lines) || []).reduce((a, l) => a + lineAmt(l), 0);
+  const orderReturned = o => ((o && o.returns) || []).reduce((a, r) => a + num(r.amount), 0);
+  const orderRefunded = o => ((o && o.returns) || []).reduce((a, r) => a + num(r.refund), 0);
+  const orderTotal    = o => orderGross(o) - orderReturned(o);
+  const lineReturned  = (o, i) => ((o && o.returns) || []).reduce((a, r) => a + (r.lines || []).filter(x => x.i === i).reduce((s, x) => s + num(x.qty), 0), 0);
+
+  function payResolution(o, p){
+    const L = (o && o.payments) || [];
+    const c = L.find(x => x && x.confirmOf != null && String(x.confirmOf) === String(p.id)); if (c) return { state: "confirmed", ev: c };
+    const f = L.find(x => x && x.failOf != null && String(x.failOf) === String(p.id)); if (f) return { state: "failed", ev: f };
+    return { state: p.status === "pending" ? "pending" : "ok", ev: null };
+  }
+  function payEvents(o){
+    const out = [];
+    ((o && o.payments) || []).forEach(p => {
+      if (!p || p.confirmOf != null || p.failOf != null) return;
+      if (p.status !== "pending") { out.push(p); return; }
+      const r = payResolution(o, p); if (r.state !== "confirmed") return;
+      out.push(Object.assign({}, p, { date: r.ev.date || p.date, ts: r.ev.ts || p.ts, confirmedBy: r.ev.by, by: p.by }));
+    });
+    return out;
+  }
+  const orderPaid    = o => payEvents(o).reduce((a, p) => a + num(p.amount), 0);
+  const orderNetPaid = o => orderPaid(o) - orderRefunded(o);
+  const orderDue     = o => Math.max(0, orderTotal(o) - orderNetPaid(o));       // les écrans écartent les annulées
+  const orderCredit  = o => Math.max(0, orderNetPaid(o) - orderTotal(o));       // trop-perçu laissé en avoir
+
+  /* Quantités retournées par produit (les lignes de retour désignent la ligne de commande par son rang i) */
+  function returnedByProduct(o){
+    const q = {};
+    ((o && o.returns) || []).forEach(r => (r.lines || []).forEach(x => {
+      const l = (o.lines || [])[x.i]; const pid = l ? l.productId : x.productId; if (pid == null) return;
+      q[pid] = (q[pid] || 0) + num(x.qty);
+    }));
+    return q;
+  }
+
+  /* Écritures de chiffre d'affaires d'une commande : [{ date, amount, cost, kind }]
+     costOf(productId) → coût unitaire (facultatif). */
+  function revenueEvents(o, costOf){
+    if (!o || o.status === "cancelled") return [];
+    const cu = pid => (costOf ? num(costOf(pid)) : 0);
+    const lines = o.lines || [];
+    const ships = Array.isArray(o.shipments) ? o.shipments : [];
+    if (!ships.length){
+      if (!o.delivered) return [];
+      // livrée avant le 22/12 : en entier, retours compris, à la date de la commande (règle inchangée)
+      const cost = lines.reduce((a, l, i) => a + Math.max(0, num(l.qty) - lineReturned(o, i)) * cu(l.productId), 0);
+      return [{ date: o.date, amount: orderTotal(o), cost, kind: "livraison" }];
+    }
+    // au fil des envois : chaque envoi consomme les lignes du même produit dans l'ordre ; montant télescopique
+    // (arrondi(fait+q) − arrondi(fait)) pour que la somme des envois soit exactement le brut au franc près
+    const done = lines.map(() => 0), out = [];
+    ships.forEach(sh => {
+      let amount = 0, cost = 0;
+      (sh.lines || []).forEach(sl => {
+        let q = num(sl.qty);
+        for (let i = 0; i < lines.length && q > 0; i++){
+          if (String(lines[i].productId) !== String(sl.productId)) continue;
+          const room = Math.max(0, num(lines[i].qty) - done[i]); if (!room) continue;
+          const take = Math.min(room, q), p = num(lines[i].price);
+          amount += Math.round((done[i] + take) * p) - Math.round(done[i] * p);
+          cost += take * cu(lines[i].productId);
+          done[i] += take; q -= take;
+        }
+      });
+      out.push({ date: sh.date || o.date, amount, cost, kind: "envoi" });
+    });
+    (o.returns || []).forEach(r => {
+      const cost = (r.lines || []).reduce((a, x) => { const l = lines[x.i]; return a + num(x.qty) * (l ? cu(l.productId) : 0); }, 0);
+      out.push({ date: r.date || o.date, amount: -num(r.amount), cost: -cost, kind: "retour" });
+    });
+    return out;
+  }
+
+  const inRange = (d, from, to) => { const s = String(d || "").slice(0, 10); return (!from || s >= from) && (!to || s <= to); };
+
+  /* Chiffre d'affaires sur une période (bornes « AAAA-MM-JJ » incluses, vides = sans borne) */
+  function revenue(orders, from, to, costOf){
+    let ca = 0, cost = 0; const ids = new Set();
+    (orders || []).forEach(o => revenueEvents(o, costOf).forEach(e => {
+      if (!inRange(e.date, from, to)) return;
+      ca += e.amount; cost += e.cost; if (e.kind !== "retour") ids.add(o.id);
+    }));
+    return { ca, cost, marge: ca - cost, orders: ids.size };
+  }
+  /* Commandes prises sur la période (date de commande, non annulées) */
+  function ordersTaken(orders, from, to){
+    let amount = 0, n = 0;
+    (orders || []).forEach(o => { if (!o || o.status === "cancelled" || !inRange(o.date, from, to)) return; amount += orderTotal(o); n++; });
+    return { amount, orders: n };
+  }
+  /* Encaissé sur la période : versements reçus − remboursements (retours et annulations remboursées) */
+  function collected(orders, from, to){
+    let inn = 0, refunds = 0;
+    (orders || []).forEach(o => {
+      payEvents(o).forEach(p => { if (inRange(p.date, from, to)) inn += num(p.amount); });
+      (o.returns || []).forEach(r => { if (num(r.refund) && inRange(r.date || o.date, from, to)) refunds += num(r.refund); });
+      const cs = o.cancelSettle; if (cs && cs.mode === "refund" && inRange(cs.date || o.date, from, to)) refunds += num(cs.amount);
+    });
+    return { received: inn, refunds, net: inn - refunds };
+  }
+  /* Créance d'une commande (voir définition en tête) */
+  function orderReceivable(o){
+    if (!o || o.status === "cancelled") return 0;
+    if (o.delivered) return orderDue(o);
+    if (!(Array.isArray(o.shipments) && o.shipments.length)) return 0;
+    const delivered = revenueEvents(o).reduce((a, e) => a + e.amount, 0);
+    return Math.max(0, delivered - orderNetPaid(o));
+  }
+  function receivables(orders){
+    let due = 0, n = 0;
+    (orders || []).forEach(o => { const d = orderReceivable(o); if (d > 0){ due += d; n++; } });
+    return { due, orders: n };
+  }
+  /* Revenus par mois « AAAA-MM » */
+  function revenueByMonth(orders, months, costOf){
+    const m = {}; months.forEach(k => { m[k] = { ca: 0, cost: 0 }; });
+    (orders || []).forEach(o => revenueEvents(o, costOf).forEach(e => { const k = String(e.date || "").slice(0, 7); if (m[k]){ m[k].ca += e.amount; m[k].cost += e.cost; } }));
+    return months.map(k => ({ month: k, ca: m[k].ca, cost: m[k].cost, marge: m[k].ca - m[k].cost }));
+  }
+
+  return { VERSION, lineAmt, lineReturned, orderGross, orderReturned, orderRefunded, orderTotal, payResolution, payEvents,
+           orderPaid, orderNetPaid, orderDue, orderCredit, returnedByProduct, revenueEvents, revenue, ordersTaken, collected,
+           orderReceivable, receivables, revenueByMonth, inRange };
+})();
+/*<</DISTRIVIA-CALCUL>>*/
+/* P1-2 : mêmes calculs que Gestion, au franc près (module partagé) */
+const orderTotal = DistriviaCalcul.orderTotal;
+const payEvents  = DistriviaCalcul.payEvents;
+const orderPaid  = DistriviaCalcul.orderPaid;
 function vDashboard(){
   const S=gestionState||{};
-  const orders=(S.orders||[]).filter(o=>o.status!=="cancelled");
+  const all=S.orders||[];
+  const orders=all.filter(o=>o.status!=="cancelled");
   const products=S.products||[]; const clients=S.clients||[];
-  // KPI globaux
-  const caTotal=orders.reduce((a,o)=>a+orderTotal(o),0);
-  const encaisse=orders.reduce((a,o)=>a+Math.min(orderTotal(o),orderPaid(o)),0);
-  const impaye=orders.reduce((a,o)=>a+Math.max(0,orderTotal(o)-orderPaid(o)),0);
+  const C=DistriviaCalcul;
+  // KPI globaux — définitions communes aux 3 applications (P1-2)
+  const caTotal=C.revenue(all,"","").ca;                 // livré, net des retours
+  const encaisse=C.collected(all,"","").received;        // versements reçus, comme la Caisse de Gestion
+  const impaye=C.receivables(all).due;                   // dû sur la marchandise livrée
   const stockValue=products.reduce((a,p)=>a+(p.stock||0)*(p.price||p.cost||0),0);
   const stockBas=products.filter(p=>(p.stock||0)<=(p.alert||0)).length;
   // CA des 6 derniers mois
   const months=[]; const now=new Date();
   for(let i=5;i>=0;i--){ const d=new Date(now.getFullYear(), now.getMonth()-i, 1); months.push({key:d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"), label:d.toLocaleDateString("fr-FR",{month:"short"}), val:0}); }
-  orders.forEach(o=>{ if(!o.date) return; const k=String(o.date).slice(0,7); const m=months.find(x=>x.key===k); if(m) m.val+=orderTotal(o); });
+  C.revenueByMonth(all, months.map(m=>m.key)).forEach((x,i)=>{ months[i].val=x.ca; });
   const maxMonth=Math.max(1,...months.map(m=>m.val));
   // top produits (par quantité vendue)
   const prodSales={};
-  orders.forEach(o=>(o.lines||[]).forEach(l=>{ const n=l.name||l.product||((products.find(p=>String(p.id)===String(l.productId))||{}).name)||("Produit #"+l.productId); prodSales[n]=(prodSales[n]||0)+(l.qty||0)*(l.price||0); }));
+  const caOf=o=>C.revenueEvents(o).reduce((a,e)=>a+e.amount,0);
+  orders.forEach(o=>{ const ca=caOf(o); if(!ca) return; const g=C.orderGross(o), f=ca===C.orderTotal(o)?1:(g?ca/g:0);
+    (o.lines||[]).forEach(l=>{ const n=l.name||l.product||((products.find(p=>String(p.id)===String(l.productId))||{}).name)||("Produit #"+l.productId); prodSales[n]=(prodSales[n]||0)+(l.qty||0)*(l.price||0)*f; }); });
   const topProd=Object.entries(prodSales).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const maxProd=Math.max(1,...topProd.map(p=>p[1]));
   // top clients (par CA)
   const cliSales={};
-  orders.forEach(o=>{ const cid=o.clientId!=null?o.clientId:o.client_id; const n=o.clientName||o.client_name||(cid!=null?((clients.find(c=>String(c.id)===String(cid))||{}).name||"Client #"+cid):"Client comptoir"); cliSales[n]=(cliSales[n]||0)+orderTotal(o); });
+  orders.forEach(o=>{ const cid=o.clientId!=null?o.clientId:o.client_id; const n=o.clientName||o.client_name||(cid!=null?((clients.find(c=>String(c.id)===String(cid))||{}).name||"Client #"+cid):"Client comptoir"); cliSales[n]=(cliSales[n]||0)+caOf(o); });
   const topCli=Object.entries(cliSales).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const maxCli=Math.max(1,...topCli.map(c=>c[1]));
   // ancienneté des impayés
   const aging={"0-15 j":0,"15-30 j":0,"+30 j":0};
-  orders.forEach(o=>{ const reste=orderTotal(o)-orderPaid(o); if(reste>0&&o.date){ const days=Math.floor((Date.now()-new Date(o.date).getTime())/86400000); if(days<15) aging["0-15 j"]+=reste; else if(days<30) aging["15-30 j"]+=reste; else aging["+30 j"]+=reste; } });
+  orders.forEach(o=>{ const reste=C.orderReceivable(o); const ref=o.deliveredDate||o.date; if(reste>0&&ref){ const days=Math.floor((Date.now()-new Date(ref).getTime())/86400000); if(days<15) aging["0-15 j"]+=reste; else if(days<30) aging["15-30 j"]+=reste; else aging["+30 j"]+=reste; } });
 
   if(!orders.length && !products.length){
     return `<div class="panel"><h3>${icon('target')} Tableau de bord</h3><p class="empty">Aucune donnée de Gestion pour le moment. Le tableau de bord se remplira automatiquement dès que des commandes et produits seront enregistrés dans DISTRIVIA Gestion.</p></div>`;
@@ -3144,8 +3286,9 @@ function distriviaAlerts(st, todayStr){
   const orders = (st.orders||[]).filter(o=>o && o.status!=="cancelled");
   const products = st.products||[], clients = st.clients||[];
   const P = new Map(products.map(p=>[p.id,p])), C = new Map(clients.map(c=>[c.id,c]));
-  const total = o => (o.lines||[]).reduce((a,l)=>a+(+l.qty||0)*(+l.price||0),0);
-  const paid = o => payEvents(o).reduce((a,p)=>a+(+p.amount||0),0);
+  // P1-2 : montants du module partagé (net des retours ; encaissé net des remboursements)
+  const total = o => DistriviaCalcul.orderTotal(o);
+  const paid = o => DistriviaCalcul.orderNetPaid(o);
   const cname = id => (C.get(id)||{}).name || "Client";
   const out = [];
   const add = (lvl, cat, title, detail, go) => out.push({ lvl, cat, title, detail, go });
@@ -3196,7 +3339,7 @@ function distriviaAlerts(st, todayStr){
   // --- Objectif du mois ---
   const mk=T.slice(0,7), obj=(st.objectives||{})[mk];
   if(obj && +obj.ca>0){
-    const ca=orders.filter(o=>o.delivered && String(o.deliveredDate||o.date).slice(0,7)===mk).reduce((a,o)=>a+total(o),0);
+    const ca=DistriviaCalcul.revenue(st.orders||[], mk+"-01", mk+"-31").ca;   // même chiffre que l'écran Objectifs de Gestion
     const d=+T.slice(8,10), dim=new Date(+T.slice(0,4), +T.slice(5,7), 0).getDate(), pace=obj.ca*d/dim;
     if(d>=5 && ca < 0.85*pace) add("warn","Objectifs","Objectif de CA en retard", "Réalisé "+fmtF(ca)+" au "+d+"/"+dim+" pour un rythme attendu de "+fmtF(pace)+" (objectif "+fmtF(obj.ca)+").", {tab:"monitoring"});
   }
