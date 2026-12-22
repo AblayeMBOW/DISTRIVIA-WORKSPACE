@@ -1128,6 +1128,22 @@ function userById(id){ return users.find(u=>u.id===id); }
 
 /* ============ Couche données Firebase ============ */
 // Lit le blob Gestion (comptes employés + données métier pour les notifications)
+/* P1-3 : suivre Gestion en direct — un seul petit document surveillé (erp/meta) ; à chaque nouvelle révision,
+   rechargement (au plus toutes les 3 s) puis rafraîchissement des écrans qui lisent Gestion. */
+let _gWatch=null, _gTimer=null, _gRev=null;
+const GESTION_VIEWS=["home","notifications","deliveries","expenses","crm","dashboard","objectives"];
+function watchGestion(){
+  if(_gWatch || !FB_OK || typeof fdb==="undefined") return;
+  try{
+    _gWatch = fdb.collection("erp").doc("meta").onSnapshot(d=>{
+      const rev = d.exists ? d.data().rev : null;
+      if(_gRev===null){ _gRev=rev; return; }
+      if(rev===_gRev) return; _gRev=rev;
+      clearTimeout(_gTimer);
+      _gTimer=setTimeout(()=>{ loadGestion().then(()=>{ if(GESTION_VIEWS.includes(view)) renderMain(); updateBadges&&updateBadges(); }); }, 3000);
+    }, err=>{ console.warn("suivi Gestion :", err && err.code); _gWatch=null; });
+  }catch(e){ console.warn("suivi Gestion :", e && e.message); }
+}
 async function loadGestion(){
   if(!FB_OK) return;
   await fbReady();
@@ -1302,6 +1318,7 @@ async function afterLogin(){
   attachListeners();
   // recharge Gestion en arrière-plan pour les notifications (stock, commandes…)
   loadGestion().then(()=>{ if(view==="home"||view==="notifications") renderMain(); });
+  watchGestion();
   window.addEventListener("beforeunload", ()=>{ /* présence expirera d'elle-même */ });
 }
 
@@ -2844,6 +2861,8 @@ function bindAttendance(){
 /* ============ NOTES DE FRAIS ============ */
 let expFilter = "me";
 const EXP_CATS = ["Transport","Carburant","Restauration","Fournitures","Hébergement","Autre"];
+/* P1-3 : le remboursement est écrit dans Gestion (dépense liée à la note par wsId) — on le lit, on ne le recopie pas */
+function wsReimbursement(e){ const k=String(e.id||e._id); return ((gestionState&&gestionState.expenses)||[]).find(x=>x && String(x.wsId)===k && !(+x.amount<0)) || null; }
 function pendingExpenses(){ return wsExpenses.filter(e=>e.status==="pending" && e.userId!==session.userId).length; }
 function expStatus(s){ return {pending:"En attente",approved:"Approuvée",rejected:"Refusée"}[s]||s; }
 
@@ -2881,7 +2900,7 @@ function vExpenses(){
         <td>${esc(e.desc||"")}</td>
         ${expFilter!=='me'?`<td>${esc(userName(e.userId))}</td>`:''}
         <td>${e.receipt?`<button class="btn ghost sm" data-exprec="${e._id}">Voir</button>`:'<span class="muted">—</span>'}</td>
-        <td><span class="pill ${e.status}">${expStatus(e.status)}</span>${e.decidedBy?`<div class="muted" style="font-size:11px">par ${esc(userName(e.decidedBy))}</div>`:""}${e.decisionNote?`<div class="muted" style="font-size:11px">"${esc(e.decisionNote)}"</div>`:""}</td>
+        <td><span class="pill ${e.status}">${expStatus(e.status)}</span>${(()=>{ const r=wsReimbursement(e); return r?`<div style="font-size:11px;font-weight:700;color:var(--vert)">Remboursée le ${esc(r.date||"")} (${esc(r.method||"")})</div>`:(e.status==="approved"?`<div class="muted" style="font-size:11px">À rembourser à la Caisse (Gestion)</div>`:""); })()}${e.decidedBy?`<div class="muted" style="font-size:11px">par ${esc(userName(e.decidedBy))}</div>`:""}${e.decisionNote?`<div class="muted" style="font-size:11px">"${esc(e.decisionNote)}"</div>`:""}</td>
         <td>${e.status==="pending"&&isAdmin()&&e.userId!==session.userId?`<div class="row"><button class="btn v sm" data-expok="${e._id}">${icon("check",14)}</button><button class="btn r sm" data-expno="${e._id}">${icon("x",14)}</button></div>`:(e.status==="pending"&&(e.userId===session.userId||isAdmin())?`<button class="btn r sm" data-expdel="${e._id}">${icon("x",14)}</button>`:"")}</td>
       </tr>`).join("")}
     </table></div>`:`<p class="empty">Aucune note de frais ${expFilter==='pending'?'à traiter':''}.</p>`}
@@ -3055,7 +3074,7 @@ function moneyF(n){ return Math.round(n||0).toLocaleString("fr-FR").replace(/[\s
      max(0, livré net − encaissé net) ; pas encore livrée → aucune créance (un acompte n'est pas une dette du client). */
 var DistriviaCalcul = (function(){
   "use strict";
-  const VERSION = "2026-12-22-1";
+  const VERSION = "2026-12-22-2";
   const num = v => (+v || 0);
   const lineAmt       = l => Math.round(num(l.qty) * num(l.price));
   const orderGross    = o => ((o && o.lines) || []).reduce((a, l) => a + lineAmt(l), 0);
@@ -3133,6 +3152,29 @@ var DistriviaCalcul = (function(){
     return out;
   }
 
+  /* ===== Livraison (P1-1, partagé depuis P1-3) ===== */
+  function orderedQty(o){ const q = {}; ((o && o.lines) || []).forEach(l => { q[l.productId] = (q[l.productId] || 0) + num(l.qty); }); return q; }
+  function shippedQty(o){
+    const q = {};
+    if (o && Array.isArray(o.shipments) && o.shipments.length){ o.shipments.forEach(sh => (sh.lines || []).forEach(l => { q[l.productId] = (q[l.productId] || 0) + num(l.qty); })); return q; }
+    return (o && o.delivered) ? orderedQty(o) : q;      // commandes livrées avant le 22/12 : tout est livré
+  }
+  function remainingQty(o){ const O = orderedQty(o), Sh = shippedQty(o), r = {}; Object.keys(O).forEach(k => { const v = Math.max(0, O[k] - (Sh[k] || 0)); if (v > 0) r[k] = v; }); return r; }
+  /* État de livraison : a_preparer, preparee, expediee, partielle, echouee, reportee, livree, retournee, annulee */
+  function deliveryState(o){
+    if (!o) return "a_preparer";
+    if (o.status === "cancelled") return "annulee";
+    if (o.delivered){
+      const ret = returnedByProduct(o), O = orderedQty(o);
+      const all = Object.keys(O).length && Object.keys(O).every(k => (ret[k] || 0) >= O[k]);
+      return all ? "retournee" : "livree";
+    }
+    const st = (o.dlv && o.dlv.state) || "a_preparer";
+    const partial = Array.isArray(o.shipments) && o.shipments.length > 0;
+    if (partial && (st === "a_preparer" || st === "preparee")) return "partielle";
+    return st;
+  }
+
   const inRange = (d, from, to) => { const s = String(d || "").slice(0, 10); return (!from || s >= from) && (!to || s <= to); };
 
   /* Chiffre d'affaires sur une période (bornes « AAAA-MM-JJ » incluses, vides = sans borne) */
@@ -3182,7 +3224,7 @@ var DistriviaCalcul = (function(){
 
   return { VERSION, lineAmt, lineReturned, orderGross, orderReturned, orderRefunded, orderTotal, payResolution, payEvents,
            orderPaid, orderNetPaid, orderDue, orderCredit, returnedByProduct, revenueEvents, revenue, ordersTaken, collected,
-           orderReceivable, receivables, revenueByMonth, inRange };
+           orderReceivable, receivables, revenueByMonth, orderedQty, shippedQty, remainingQty, deliveryState, inRange };
 })();
 /*<</DISTRIVIA-CALCUL>>*/
 /* P1-2 : mêmes calculs que Gestion, au franc près (module partagé) */
@@ -3465,6 +3507,27 @@ function wikiDialog(p){
 // Stocké dans ws_announcements (type:"crm") => pas de nouvelle collection.
 const CRM_STATUS={todo:"À relancer", inprog:"En cours", won:"Converti", lost:"Perdu"};
 let crmFilter="all";
+/* P1-3 : chaque relance est reliée à la fiche client de Gestion (clientId) ; dû et dernière commande lus dans Gestion */
+function gClients(){ return (gestionState&&gestionState.clients)||[]; }
+function gClientFor(c){
+  const L=gClients();
+  if(c && c.clientId!=null){ const x=L.find(k=>String(k.id)===String(c.clientId)); if(x) return x; }
+  const n=String((c&&c.client)||"").trim().toLowerCase(); return n ? (L.find(k=>String(k.name||"").trim().toLowerCase()===n)||null) : null;
+}
+function gClientFacts(cl){
+  if(!cl) return null; const C=DistriviaCalcul;
+  const os=((gestionState&&gestionState.orders)||[]).filter(o=>o && String(o.clientId)===String(cl.id) && o.status!=="cancelled");
+  const due=os.reduce((a,o)=>a+C.orderReceivable(o),0);
+  const last=os.map(o=>o.date).sort().slice(-1)[0]||"";
+  const oldest=os.filter(o=>C.orderReceivable(o)>0).map(o=>o.deliveredDate||o.date).sort()[0]||"";
+  return { due, last, oldest, orders:os.length };
+}
+/* Créances à relancer : clients de Gestion qui doivent de l'argent sur du livré depuis plus de 7 jours, sans relance ouverte */
+function crmSuggestions(){
+  const open=new Set(crmList().filter(c=>c.status!=="won"&&c.status!=="lost").map(c=>{ const g=gClientFor(c); return g?String(g.id):"n:"+String(c.client||"").toLowerCase(); }));
+  const lim=new Date(Date.now()-7*86400000).toISOString().slice(0,10);
+  return gClients().map(cl=>({ cl, f:gClientFacts(cl) })).filter(x=>x.f && x.f.due>0 && x.f.oldest && x.f.oldest<=lim && !open.has(String(x.cl.id))).sort((a,b)=>b.f.due-a.f.due).slice(0,8);
+}
 function crmList(){ return wsAnnouncements.filter(a=>a.type==="crm").sort((a,b)=>{ const da=a.nextDate||"9999", db=b.nextDate||"9999"; return da<db?-1:da>db?1:0; }); }
 function vCRM(){
   const all=crmList();
@@ -3484,8 +3547,11 @@ function vCRM(){
   <div class="row" style="gap:6px;margin-bottom:12px">
     ${[["all","Toutes"],["overdue","En retard"],["todo","À relancer"],["inprog","En cours"],["won","Convertis"]].map(([k,l])=>`<button class="btn ${crmFilter===k?'':'ghost'} sm" data-crmf="${k}">${l}</button>`).join("")}
   </div>
+  ${(()=>{ const sg=crmSuggestions(); return sg.length?`<div class="panel" style="border-left:4px solid var(--terra);margin-bottom:12px"><b>Créances à relancer</b> <span class="muted" style="font-size:12px">— d'après Gestion, dû sur du livré depuis plus de 7 jours</span>
+    ${sg.map(x=>`<div class="rank-row"><div style="flex:1"><b>${esc(x.cl.name)}</b> <span class="muted" style="font-size:12px">· depuis le ${esc(x.f.oldest)}</span></div><b style="color:var(--rouge)">${moneyF(x.f.due)} F</b> <button class="btn sm" data-crmsg="${esc(String(x.cl.id))}">Créer la relance</button></div>`).join("")}</div>`:""; })()}
   <div class="panel" style="padding:6px 16px">
     ${list.length? list.map(c=>{
+      const gc=gClientFor(c), gf=gClientFacts(gc);
       const overdue=c.status!=="won"&&c.status!=="lost"&&c.nextDate&&c.nextDate<today();
       const pillCls = c.status==="won"?"approved":c.status==="lost"?"rejected":c.status==="inprog"?"doing":"pending";
       return `<div class="rank-row" style="cursor:pointer" data-crm="${esc(c._id)}">
@@ -3493,6 +3559,7 @@ function vCRM(){
         <div style="flex:1;min-width:0">
           <div style="font-weight:700">${esc(c.client||"Client")} ${c.phone?`<span class="muted" style="font-weight:400;font-size:12px">· ${esc(c.phone)}</span>`:""}</div>
           <div class="muted" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc((c.note||"").slice(0,70)||"—")}</div>
+          <div style="font-size:11.5px;margin-top:2px">${gc?(gf.due>0?`<span style="color:var(--rouge);font-weight:700">Doit ${moneyF(gf.due)} F</span> · `:`<span style="color:var(--vert)">À jour</span> · `)+(gf.last?"dernière commande le "+esc(gf.last):"aucune commande"):`<span class="muted">Client inconnu de Gestion</span>`}</div>
         </div>
         <div style="text-align:right">
           <span class="pill ${pillCls}">${CRM_STATUS[c.status]||"À relancer"}</span>
@@ -3505,12 +3572,14 @@ function vCRM(){
 function bindCRM(){
   document.querySelectorAll("[data-crmf]").forEach(b=> b.onclick=()=>{ crmFilter=b.dataset.crmf; renderMain(); });
   const nw=el("crm-new"); if(nw) nw.onclick=()=> crmDialog(null);
+  document.querySelectorAll("[data-crmsg]").forEach(b=> b.onclick=()=>{ const cl=gClients().find(k=>String(k.id)===b.dataset.crmsg); if(!cl) return; const f=gClientFacts(cl);
+    crmDialog({ _new:true, client:cl.name, clientId:cl.id, phone:cl.phone||((cl.dial||"")+(cl.local||"")), status:"todo", nextDate:today(), note:"Créance de "+moneyF(f.due)+" F (livré depuis le "+f.oldest+")." }); });
   document.querySelectorAll("[data-crm]").forEach(r=> r.onclick=()=>{ const c=crmList().find(x=>x._id===r.dataset.crm); crmDialog(c); });
 }
 function crmDialog(c){
   const clientOpts=(gestionState&&gestionState.clients||[]).map(cl=>`<option value="${esc(cl.name)}">${esc(cl.name)}</option>`).join("");
   openModal(`<div class="row" style="justify-content:space-between"><h3>${icon('users',16)} ${c?"Relance client":"Nouvelle relance"}</h3><button class="x" onclick="closeModal()">×</button></div>
-    <label>Client</label><input id="crm-client" list="crm-clients" value="${c?esc(c.client):""}" placeholder="Nom du client">
+    <label>Client</label><input id="crm-client" list="crm-clients" value="${c?esc(c.client):""}" placeholder="Nom du client (fiche Gestion)">
     <datalist id="crm-clients">${clientOpts}</datalist>
     <div class="grid g2">
       <div><label>Téléphone</label><input id="crm-phone" value="${c?esc(c.phone||""):""}" placeholder="+221 …"></div>
@@ -3520,88 +3589,71 @@ function crmDialog(c){
     </div>
     <label>Notes</label><textarea id="crm-note" rows="4" placeholder="Historique, besoin du client, montant potentiel…">${c?esc(c.note||""):""}</textarea>
     <div class="row" style="justify-content:space-between;margin-top:14px">
-      ${c?`<button class="btn r sm" id="crm-del">Supprimer</button>`:"<span></span>"}
-      <button class="btn" id="crm-save">${c?"Enregistrer":"Créer"}</button>
+      ${c&&!c._new?`<button class="btn r sm" id="crm-del">Supprimer</button>`:"<span></span>"}
+      <button class="btn" id="crm-save">${c&&!c._new?"Enregistrer":"Créer"}</button>
     </div>`);
+  el("crm-client").onchange=()=>{ const g=gClientFor({ client:el("crm-client").value }); if(g && !el("crm-phone").value) el("crm-phone").value=g.phone||((g.dial||"")+(g.local||"")); };
   el("crm-save").onclick=async ()=>{
     const client=el("crm-client").value.trim(); if(!client) return toast("Nom du client requis");
-    const data={ type:"crm", client, phone:el("crm-phone").value.trim(), status:el("crm-status").value, lastDate:el("crm-last").value||"", nextDate:el("crm-next").value||"", note:el("crm-note").value, author:session.userId, updated:nowISO() };
-    if(c){ await wsUpdate("ws_announcements", c._id, data); toast("Relance mise à jour ✓"); }
-    else { await wsAdd("ws_announcements", { id:uid(), ...data, created:nowISO() }); toast("Relance créée ✓"); }
+    const gc=gClientFor({ client, clientId:(c&&c.client===client)?c.clientId:null });
+    const data={ type:"crm", client, clientId:gc?gc.id:null, phone:el("crm-phone").value.trim(), status:el("crm-status").value, lastDate:el("crm-last").value||"", nextDate:el("crm-next").value||"", note:el("crm-note").value, author:session.userId, updated:nowISO() };
+    if(c && !c._new){ await wsUpdate("ws_announcements", c._id, data); toast("Relance mise à jour ✓"); }
+    else { await wsAdd("ws_announcements", { id:uid(), ...data, created:nowISO() }); toast("Relance créée ✓"+(gc?"":" — client inconnu de Gestion")); }
     closeModal();
   };
-  if(c) el("crm-del").onclick=()=> confirmDialog("Supprimer cette relance ?", async ()=>{ await wsDelete("ws_announcements", c._id); closeModal(); toast("Supprimée"); }, {danger:true, ok:"Supprimer"});
+  if(c && !c._new) el("crm-del").onclick=()=> confirmDialog("Supprimer cette relance ?", async ()=>{ await wsDelete("ws_announcements", c._id); closeModal(); toast("Supprimée"); }, {danger:true, ok:"Supprimer"});
 }
 
 /* ============ SUIVI DES LIVRAISONS ============ */
-// Stocké dans ws_announcements (type:"delivery") => pas de nouvelle collection.
-const DLV_STATUS=[["prep","À préparer"],["route","En route"],["done","Livrée"]];
+/* ===== Suivi des livraisons (P1-3) : LECTURE DIRECTE des commandes de Gestion =====
+   Une seule source : l'état, le livreur, la date prévue et les envois partiels viennent de Gestion (module partagé).
+   Les fiches « livraison » saisies ici avant le 22/12 restent visibles en lecture seule (aucune en production à cette date). */
+const DLV_COLS=[["a_preparer","À préparer"],["preparee","Préparées"],["expediee","En livraison"],["suivi","Partielles, reportées, échouées"],["livree","Livrées (7 jours)"]];
+const DLV_LABEL={a_preparer:"À préparer",preparee:"Préparée",expediee:"En livraison",partielle:"Livrée en partie",reportee:"Reportée",echouee:"Échec",livree:"Livrée",retournee:"Retournée"};
 function deliveriesList(){ return wsAnnouncements.filter(a=>a.type==="delivery").sort((a,b)=>(b.created<a.created?-1:1)); }
+function gestionDeliveries(){
+  const C=DistriviaCalcul, G=gestionState||{}, cli=new Map((G.clients||[]).map(c=>[String(c.id),c]));
+  const week=new Date(Date.now()-7*86400000).toISOString().slice(0,10);
+  return (G.orders||[]).filter(o=>o && o.status!=="cancelled" && o.deliveryMode!=="pickup").map(o=>{
+    const st=C.deliveryState(o), c=cli.get(String(o.clientId))||{};
+    const col = st==="partielle"||st==="reportee"||st==="echouee" ? "suivi" : st==="retournee" ? "livree" : st;
+    const O=C.orderedQty(o), Sh=C.shippedQty(o), n=Object.values(O).reduce((a,b)=>a+b,0), done=Object.values(Sh).reduce((a,b)=>a+b,0);
+    return { o, st, col, client:c.name||"Client", address:[c.address,c.zone].filter(Boolean).join(", "), phone:c.phone||((c.dial||"")+(c.local||"")),
+             driver:(o.dlv&&o.dlv.driver)||"", planned:(o.dlv&&o.dlv.planned)||"", n, done,
+             lastMotif:((o.dlv&&o.dlv.history)||[]).filter(h=>h.motif).slice(-1).map(h=>h.motif)[0]||"" };
+  }).filter(d=> d.col!=="livree" || String(d.o.deliveredDate||d.o.date||"")>=week);
+}
 function vDeliveries(){
-  const all=deliveriesList();
-  const cols=DLV_STATUS.map(([st,label])=>({st,label,items:all.filter(d=>(d.status||"prep")===st)}));
+  const all=gestionDeliveries(), old=deliveriesList();
+  const cols=DLV_COLS.map(([k,label])=>({k,label,items:all.filter(d=>d.col===k).sort((a,b)=>String(a.planned||a.o.date).localeCompare(String(b.planned||b.o.date)))}));
   return `
   <div class="row" style="justify-content:space-between;margin-bottom:14px">
     <div class="section-title">${icon('box',20)} Suivi des livraisons</div>
-    <button class="btn b" id="dlv-new">${icon('plus',16)} Nouvelle livraison</button>
+    <span class="muted" style="font-size:12px">Données de Gestion, en direct</span>
   </div>
   <div class="kanban">
     ${cols.map(col=>`
-      <div class="kcol" data-dlvcol="${col.st}">
+      <div class="kcol">
         <h4>${col.label} <span class="ct">${col.items.length}</span></h4>
         ${col.items.map(d=>`
-          <div class="kcard" draggable="true" data-dlv="${esc(d._id)}">
-            <div style="font-weight:700;font-size:13.5px">${esc(d.client||"Client")}</div>
+          <div class="kcard">
+            <div class="row" style="justify-content:space-between"><b style="font-size:13.5px">${esc(d.client)}</b><span class="pill todo">${esc(d.o.num||"")}</span></div>
             ${d.address?`<div class="muted" style="font-size:12px;margin-top:2px">${icon('home',12)} ${esc(d.address)}</div>`:""}
-            <div class="row" style="gap:6px;margin-top:7px">
-              ${d.orderRef?`<span class="pill todo">${esc(d.orderRef)}</span>`:""}
-              ${d.driver?`<span class="pill doing">${icon('users',11)} ${esc(userName(d.driver)||d.driver)}</span>`:""}
+            <div class="row" style="gap:6px;margin-top:7px;flex-wrap:wrap">
+              <span class="pill ${d.st==="echouee"?"lost":d.st==="livree"?"done":"doing"}">${esc(DLV_LABEL[d.st]||d.st)}${d.st==="partielle"?" "+d.done+"/"+d.n:""}</span>
+              ${d.driver?`<span class="pill doing">${icon('users',11)} ${esc(d.driver)}</span>`:""}
+              ${d.planned&&d.col!=="livree"?`<span class="pill">${esc(d.planned)}</span>`:""}
             </div>
-            ${d.address?`<a class="btn ghost sm" style="margin-top:8px" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.address)}" target="_blank" rel="noopener">${icon('home',12)} Voir sur la carte</a>`:""}
+            ${d.lastMotif&&d.col==="suivi"?`<div class="muted" style="font-size:11.5px;margin-top:6px">« ${esc(d.lastMotif)} »</div>`:""}
+            ${d.address&&d.col!=="livree"?`<a class="btn ghost sm" style="margin-top:8px" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.address)}" target="_blank" rel="noopener">${icon('home',12)} Voir sur la carte</a>`:""}
           </div>`).join("")||`<p class="muted" style="font-size:12px;padding:8px">—</p>`}
       </div>`).join("")}
   </div>
-  <p class="muted" style="font-size:12px;margin-top:10px">Glissez une livraison d'une colonne à l'autre pour changer son statut. Cliquez une carte pour la modifier.</p>`;
+  <p class="muted" style="font-size:12px;margin-top:10px">Pour préparer, faire partir ou remettre une commande, utilisez la fenêtre « Livraison » de Gestion : ce tableau se met à jour tout seul.</p>
+  ${old.length?`<details style="margin-top:14px"><summary class="muted">Anciennes fiches de livraison saisies dans le Workspace (${old.length}, lecture seule)</summary>
+    <div class="tablewrap"><table><tr><th>Client</th><th>Commande</th><th>Statut</th><th>Date</th></tr>${old.map(d=>`<tr><td>${esc(d.client||"")}</td><td>${esc(d.orderRef||"")}</td><td>${esc(d.status||"")}</td><td>${esc(d.date||"")}</td></tr>`).join("")}</table></div></details>`:""}`;
 }
-function bindDeliveries(){
-  const nw=el("dlv-new"); if(nw) nw.onclick=()=> deliveryDialog(null);
-  document.querySelectorAll("[data-dlv]").forEach(card=>{
-    card.onclick=()=>{ const d=deliveriesList().find(x=>x._id===card.dataset.dlv); deliveryDialog(d); };
-    card.ondragstart=e=>{ e.dataTransfer.setData("id", card.dataset.dlv); };
-  });
-  document.querySelectorAll("[data-dlvcol]").forEach(col=>{
-    col.ondragover=e=>e.preventDefault();
-    col.ondrop=async e=>{ e.preventDefault(); const id=e.dataTransfer.getData("id"); if(id) await wsUpdate("ws_announcements", id, {status:col.dataset.dlvcol}); };
-  });
-}
-function deliveryDialog(d){
-  const drivers=users.filter(u=>u.active!==false).map(u=>`<option value="${u.id}" ${d&&d.driver===u.id?"selected":""}>${esc(u.name)}</option>`).join("");
-  const clientOpts=(gestionState&&gestionState.clients||[]).map(cl=>`<option value="${esc(cl.name)}">${esc(cl.name)}</option>`).join("");
-  openModal(`<div class="row" style="justify-content:space-between"><h3>${icon('box',16)} ${d?"Modifier la livraison":"Nouvelle livraison"}</h3><button class="x" onclick="closeModal()">×</button></div>
-    <label>Client</label><input id="dlv-client" list="dlv-clients" value="${d?esc(d.client||""):""}" placeholder="Nom du client">
-    <datalist id="dlv-clients">${clientOpts}</datalist>
-    <label>Adresse de livraison</label><input id="dlv-address" value="${d?esc(d.address||""):""}" placeholder="Quartier, rue, repère…">
-    <div class="grid g2">
-      <div><label>Chauffeur / livreur</label><select id="dlv-driver"><option value="">—</option>${drivers}</select></div>
-      <div><label>Statut</label><select id="dlv-status">${DLV_STATUS.map(([k,v])=>`<option value="${k}" ${d&&d.status===k?"selected":""}>${v}</option>`).join("")}</select></div>
-      <div><label>N° commande (facultatif)</label><input id="dlv-order" value="${d?esc(d.orderRef||""):""}" placeholder="CMD-0042"></div>
-      <div><label>Date prévue</label><input type="date" id="dlv-date" value="${d?d.date||"":""}"></div>
-    </div>
-    <label>Note (facultatif)</label><textarea id="dlv-note" rows="2" placeholder="Instructions, contact sur place…">${d?esc(d.note||""):""}</textarea>
-    <div class="row" style="justify-content:space-between;margin-top:14px">
-      ${d?`<button class="btn r sm" id="dlv-del">Supprimer</button>`:"<span></span>"}
-      <button class="btn" id="dlv-save">${d?"Enregistrer":"Créer"}</button>
-    </div>`);
-  el("dlv-save").onclick=async ()=>{
-    const client=el("dlv-client").value.trim(); if(!client) return toast("Nom du client requis");
-    const data={ type:"delivery", client, address:el("dlv-address").value.trim(), driver:el("dlv-driver").value?+el("dlv-driver").value:"", status:el("dlv-status").value, orderRef:el("dlv-order").value.trim(), date:el("dlv-date").value||"", note:el("dlv-note").value, author:session.userId, updated:nowISO() };
-    if(d){ await wsUpdate("ws_announcements", d._id, data); toast("Livraison mise à jour ✓"); }
-    else { await wsAdd("ws_announcements", { id:uid(), ...data, created:nowISO() }); toast("Livraison créée ✓"); }
-    closeModal();
-  };
-  if(d) el("dlv-del").onclick=()=> confirmDialog("Supprimer cette livraison ?", async ()=>{ await wsDelete("ws_announcements", d._id); closeModal(); toast("Supprimée"); }, {danger:true, ok:"Supprimer"});
-}
-
+function bindDeliveries(){ /* lecture seule : rien à brancher */ }
 /* ============ BOOT ============ */
 (async function boot(){
   applyTheme();
