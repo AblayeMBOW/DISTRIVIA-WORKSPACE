@@ -891,6 +891,7 @@ td.num,th.num{white-space:nowrap;}
 document.addEventListener("click", function(e){
   var b = e.target && e.target.closest ? e.target.closest("button") : null;
   if(!b || b.disabled) return;
+  if(b.closest(".da-pan")) return;   // assistant intégré : lecture seule, aucun enregistrement à protéger
   if(b.matches(".dc-go")) return;   // assistant : Envoyer / Arrêter, un seul envoi à la fois par construction
   if(b.__cooldown){ e.stopImmediatePropagation(); e.preventDefault(); return; }
   b.__cooldown = true;
@@ -1064,6 +1065,7 @@ function icon(name, size){
     heart:'<path d="M12 20s-7-4.6-7-9.6A3.8 3.8 0 0 1 12 7a3.8 3.8 0 0 1 7 3.4c0 5-7 9.6-7 9.6z"/>',
     star:'<path d="M12 3l2.6 5.6 6 .7-4.4 4.1 1.2 6L12 16.9 6.6 19.4l1.2-6L3.4 9.3l6-.7z"/>',
     timeclock:'<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2.5 1.5M9 3h6M12 3v3"/>',
+    assistant:'<path d="M9 5h10a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 5 5h1"/><path d="M7.5 10l1.4 1.4L11.5 9M14 10.5h3.5M7.5 15l1.4 1.4 2.6-2.4M14 15.5h3.5"/>',
     claude:'<path d="M20 11.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v13l4-3.5h4"/><path d="M17.5 13l1.2 2.8 2.8 1.2-2.8 1.2-1.2 2.8-1.2-2.8-2.8-1.2 2.8-1.2z"/>',
     receipt:'<path d="M5 3h14v18l-2.3-1.5L14.3 21 12 19.5 9.7 21 7.3 19.5 5 21z"/><path d="M8.5 8h7M8.5 11.5h7M8.5 15h4"/>',
   };
@@ -1500,7 +1502,7 @@ window.addEventListener("resize", ()=>{ clearTimeout(window.__mrszW); window.__m
 window.addEventListener("orientationchange", ()=>{ setTimeout(()=>{ const m=isMobile(); if(m!==_lastMobileModeW){ _lastMobileModeW=m; try{ render(); }catch(e){} } }, 350); });
 let mNavTab = "home";          // onglet actif de la barre du bas
 function render(){
-  claudeSync();
+  claudeSync(); assistantSync();
   const root=el("root");
   if(!session){ root.innerHTML=vLogin(); bindLogin(); return; }
   if(isMobile()){ return renderMobile(); }
@@ -1530,6 +1532,7 @@ function render(){
         <h2 id="view-title">${VIEW_TITLES[view]||""}</h2>
         <div class="search-fake" id="cmdk-open">${icon('inbox',15)} Rechercher… <kbd>Ctrl K</kbd></div>
         <div class="sp"></div>
+        ${assistantDispo()?`<button class="icon-btn" data-assistant onclick="openAssistant()" title="Assistant" aria-label="Assistant">${icon("assistant",20)}</button>`:""}
         ${claudeDispo()?`<button class="icon-btn" data-claude onclick="openClaude()" title="Demander à Claude" aria-label="Demander à Claude">${icon("claude",20)}</button>`:""}
         <button class="theme-toggle" id="theme-toggle" title="Mode clair / sombre" style="font-size:18px">${icon(theme==='dark'?'moon':'sun',18)}</button>
         <button class="icon-btn" id="top-bell" title="Notifications" onclick="goView('notifications')">${icon('bell',20)}<span class="ibadge" id="top-bell-badge" style="display:none"></span></button>
@@ -1581,6 +1584,27 @@ async function openClaude(){
 }
 window.openClaude = openClaude;
 
+/* ===== Assistant intégré, sans IA — administrateur seulement =====
+   Point du jour, questions en un clic, modèles de relance (partage/distrivia-assistant.js). Lecture seule, tout est calculé ici. */
+const assistantDispo = () => !!(FB_OK && isAdmin());
+let _assistantCharge = null;
+function chargerAssistant(){
+  return _assistantCharge = _assistantCharge || new Promise((ok, ko)=>{ const s=document.createElement("script"); s.src="partage/distrivia-assistant.js"; s.onload=()=>{ DistriviaAssistant.installer({ app:"workspace", admin:assistantDispo, compte:()=>session && session.userId,
+    pret:()=>!!(gestionState && gestionState.orders), accueil:()=>view==="home", aller:go=>goView(go.vue),
+    contexte:()=>({ etat:gestionState||{}, calcul:DistriviaCalcul, jour:today(), alertes:wsAlertes,
+      equipe:{ taches:wsTasks, validations:wsApprovals, conges:wsLeave, notes:wsExpenses, nom:userName } }) }); ok(); }; s.onerror=()=>{ s.remove(); ko(); }; document.head.appendChild(s); });
+}
+function assistantSync(){
+  if(window.DistriviaAssistant) DistriviaAssistant.synchroniser();
+  else if(!_assistantCharge && assistantDispo()) chargerAssistant().then(()=>DistriviaAssistant.synchroniser(), ()=>{});
+}
+async function openAssistant(){
+  if(!assistantDispo()) return;
+  try{ await chargerAssistant(); }catch(e){ _assistantCharge=null; toast("Assistant indisponible hors connexion."); return; }
+  DistriviaAssistant.basculer();
+}
+window.openAssistant = openAssistant;
+
 /* ============ INTERFACE MOBILE DÉDIÉE ============ */
 // Onglets de la barre du bas
 const M_TABS = [["home","Accueil","home"],["messages","Messages","chat"],["email","Email","inbox"],["tasks","Tâches","task"],["__more","Plus","users"]];
@@ -1615,6 +1639,7 @@ function renderMobile(){
         ? `<span class="m-logo">${logoMark(30)}</span><div class="m-ttl"><b>DISTRIVIA</b><i>Workspace</i></div>`
         : `<button class="m-back" id="m-back">${icon('reply',20)}</button><div class="m-ttl"><b>${esc(title)}</b></div>`}
       <div class="m-actions">
+        ${assistantDispo()?`<button class="m-ico" data-assistant onclick="openAssistant()" aria-label="Assistant">${icon("assistant",20)}</button>`:""}
         ${claudeDispo()?`<button class="m-ico" data-claude onclick="openClaude()" aria-label="Demander à Claude">${icon("claude",20)}</button>`:""}
         <button class="m-ico" id="m-search">${icon('inbox',20)}</button>
         <button class="m-ico" id="m-bell">${icon('bell',20)}<span class="ibadge" id="top-bell-badge" style="display:none"></span></button>
@@ -1738,6 +1763,7 @@ function toggleSb(){ sbOpen=!sbOpen; const s=el("sidebar"); if(s) s.classList.to
 window.toggleSb=toggleSb;
 
 function renderMain(){
+  assistantSync();
   const c=el("content"); if(!c) return;
   const t=el("view-title"); if(t) t.textContent=VIEW_TITLES[view]||"";
   if(!wsVoit(view)) c.innerHTML=`<div class="panel" id="ws-reserve"><h3>${icon("approve")} Accès réservé</h3><p class="empty">Votre profil ne donne pas accès à cet écran. Un administrateur peut l'ouvrir dans Gestion → Employés.</p></div>`;
