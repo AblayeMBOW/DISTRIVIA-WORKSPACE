@@ -891,6 +891,7 @@ td.num,th.num{white-space:nowrap;}
 document.addEventListener("click", function(e){
   var b = e.target && e.target.closest ? e.target.closest("button") : null;
   if(!b || b.disabled) return;
+  if(b.matches(".dc-go")) return;   // assistant : Envoyer / Arrêter, un seul envoi à la fois par construction
   if(b.__cooldown){ e.stopImmediatePropagation(); e.preventDefault(); return; }
   b.__cooldown = true;
   setTimeout(function(){ b.__cooldown = false; }, 1200);
@@ -1063,6 +1064,7 @@ function icon(name, size){
     heart:'<path d="M12 20s-7-4.6-7-9.6A3.8 3.8 0 0 1 12 7a3.8 3.8 0 0 1 7 3.4c0 5-7 9.6-7 9.6z"/>',
     star:'<path d="M12 3l2.6 5.6 6 .7-4.4 4.1 1.2 6L12 16.9 6.6 19.4l1.2-6L3.4 9.3l6-.7z"/>',
     timeclock:'<circle cx="12" cy="13" r="7"/><path d="M12 10v3l2.5 1.5M9 3h6M12 3v3"/>',
+    claude:'<path d="M20 11.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v13l4-3.5h4"/><path d="M17.5 13l1.2 2.8 2.8 1.2-2.8 1.2-1.2 2.8-1.2-2.8-2.8-1.2 2.8-1.2z"/>',
     receipt:'<path d="M5 3h14v18l-2.3-1.5L14.3 21 12 19.5 9.7 21 7.3 19.5 5 21z"/><path d="M8.5 8h7M8.5 11.5h7M8.5 15h4"/>',
   };
   return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle">${P[name]||""}</svg>`;
@@ -1498,6 +1500,7 @@ window.addEventListener("resize", ()=>{ clearTimeout(window.__mrszW); window.__m
 window.addEventListener("orientationchange", ()=>{ setTimeout(()=>{ const m=isMobile(); if(m!==_lastMobileModeW){ _lastMobileModeW=m; try{ render(); }catch(e){} } }, 350); });
 let mNavTab = "home";          // onglet actif de la barre du bas
 function render(){
+  claudeSync();
   const root=el("root");
   if(!session){ root.innerHTML=vLogin(); bindLogin(); return; }
   if(isMobile()){ return renderMobile(); }
@@ -1527,6 +1530,7 @@ function render(){
         <h2 id="view-title">${VIEW_TITLES[view]||""}</h2>
         <div class="search-fake" id="cmdk-open">${icon('inbox',15)} Rechercher… <kbd>Ctrl K</kbd></div>
         <div class="sp"></div>
+        ${claudeDispo()?`<button class="icon-btn" data-claude onclick="openClaude()" title="Demander à Claude" aria-label="Demander à Claude">${icon("claude",20)}</button>`:""}
         <button class="theme-toggle" id="theme-toggle" title="Mode clair / sombre" style="font-size:18px">${icon(theme==='dark'?'moon':'sun',18)}</button>
         <button class="icon-btn" id="top-bell" title="Notifications" onclick="goView('notifications')">${icon('bell',20)}<span class="ibadge" id="top-bell-badge" style="display:none"></span></button>
         <div class="avatar sm" title="${esc(session.name)}">${initials(session.name)}</div>
@@ -1556,6 +1560,26 @@ function render(){
 }
 function toggleTheme(){ theme = theme==="dark"?"light":"dark"; try{ localStorage.setItem("distrivia-theme",theme); localStorage.setItem("distrivia-ws-theme",theme); }catch(e){} applyTheme(); render(); }
 function applyTheme(){ document.body.classList.toggle("dark", theme==="dark"); document.documentElement.setAttribute("data-theme", theme==="dark"?"dark":"light"); }
+
+/* ===== Assistant Claude — administrateur seulement =====
+   CLAUDE_RELAIS : adresse du relais Cloudflare (dossier assistant/ de DISTRIVIA-Gestion). Vide = assistant absent de l'application.
+   Le relais revérifie le rôle à chaque question : masquer le bouton n'est pas la protection. La clé Claude n'est jamais ici. */
+const CLAUDE_RELAIS = "";
+const claudeDispo = () => !!(CLAUDE_RELAIS && FB_OK && isAdmin());
+function claudeSync(){ if(window.DistriviaClaude) DistriviaClaude.synchroniser(); }
+let _claudeCharge = null;
+async function openClaude(){
+  if(!claudeDispo()) return;
+  try{
+    await (_claudeCharge = _claudeCharge || new Promise((ok, ko)=>{ const s=document.createElement("script"); s.src="partage/distrivia-claude.js"; s.onload=ok; s.onerror=()=>{ _claudeCharge=null; s.remove(); ko(); }; document.head.appendChild(s); }));
+  }catch(e){ toast("Assistant indisponible hors connexion."); return; }
+  DistriviaClaude.installer({ app:"workspace", relais:CLAUDE_RELAIS, admin:claudeDispo, compte:()=>session && session.userId,
+    jeton:()=>fauth.currentUser.getIdToken(), ecran:()=>VIEW_TITLES[view] || "Accueil",
+    contexte:()=>({ etat:gestionState||{}, calcul:DistriviaCalcul, jour:today(), alertes:()=>distriviaAlerts(gestionState||{}, today()),
+      equipe:{ taches:wsTasks, validations:wsApprovals, conges:wsLeave, notes:wsExpenses, nom:userName } }) });
+  DistriviaClaude.ouvrir();
+}
+window.openClaude = openClaude;
 
 /* ============ INTERFACE MOBILE DÉDIÉE ============ */
 // Onglets de la barre du bas
@@ -1591,6 +1615,7 @@ function renderMobile(){
         ? `<span class="m-logo">${logoMark(30)}</span><div class="m-ttl"><b>DISTRIVIA</b><i>Workspace</i></div>`
         : `<button class="m-back" id="m-back">${icon('reply',20)}</button><div class="m-ttl"><b>${esc(title)}</b></div>`}
       <div class="m-actions">
+        ${claudeDispo()?`<button class="m-ico" data-claude onclick="openClaude()" aria-label="Demander à Claude">${icon("claude",20)}</button>`:""}
         <button class="m-ico" id="m-search">${icon('inbox',20)}</button>
         <button class="m-ico" id="m-bell">${icon('bell',20)}<span class="ibadge" id="top-bell-badge" style="display:none"></span></button>
       </div>
