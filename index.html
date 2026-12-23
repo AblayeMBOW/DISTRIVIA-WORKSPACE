@@ -153,10 +153,7 @@
   .donut-leg .dl{display:flex; align-items:center; gap:8px;}
   .donut-leg .dl .sw{width:12px; height:12px; border-radius:3px; flex-shrink:0;}
   body.dark .bi-list .bil .barwrap{background:#28303B;}
-  /* note vocale + enregistrement */
-  .voice-note{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #E6DFD0;border-radius:10px;padding:6px 10px;margin-top:4px;}
-  .msg.mine .voice-note{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.25);}
-  #msg-mic.recording{background:var(--rouge)!important;border-color:var(--rouge)!important;animation:pulse 1s infinite;}
+  #msg-mic.recording{background:var(--rouge)!important;color:#fff!important;}
   @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.6;}}
 
   /* ===== MESSAGERIE ===== */
@@ -878,11 +875,13 @@ td.num,th.num{white-space:nowrap;}
 @media(max-width:860px){ #content h2{font-size:20px;} }
 
 /*DS-END*/</style>
+<link rel="stylesheet" href="messagerie/messagerie.css">
 </head>
 <body>
 <div id="root"></div>
 <div id="modal"></div>
 <div id="toast"></div>
+<script src="messagerie/messagerie.js"></script>
 <script>
 
 /* ===== Garde universelle anti double-clic (anti-doublon) =====
@@ -892,6 +891,7 @@ document.addEventListener("click", function(e){
   var b = e.target && e.target.closest ? e.target.closest("button") : null;
   if(!b || b.disabled) return;
   if(b.closest(".da-pan")) return;   // assistant intégré : lecture seule, aucun enregistrement à protéger
+  if(b.closest(".mg,.mg-menu")) return;   // messagerie : chaque action y est protégée par construction, deux messages rapprochés doivent partir
   if(b.matches(".dc-go")) return;   // assistant : Envoyer / Arrêter, un seul envoi à la fois par construction
   if(b.__cooldown){ e.stopImmediatePropagation(); e.preventDefault(); return; }
   b.__cooldown = true;
@@ -1009,7 +1009,6 @@ let mySignature = null;       // cache de ma signature
 let soundOn = (function(){ try{ return localStorage.getItem("distrivia-ws-sound")!=="0"; }catch(e){ return true; } })();
 let activeClientThread = null;
 let replyTo = null;           // message auquel on répond (style Outlook)
-let pendingAttach = null;     // pièce jointe en attente d'envoi
 let myStatus = (function(){ try{ return localStorage.getItem("distrivia-ws-status")||"available"; }catch(e){ return "available"; } })();
 let theme = (function(){ try{ const m=localStorage.getItem("distrivia-theme"); if(m==="dark"||m==="light") return m; if(m==="auto"||!m){ const w=localStorage.getItem("distrivia-ws-theme"); if(w&&!m) return w; return (window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light"; } return "light"; }catch(e){ return "light"; } })();
 const STATUS = {available:"Disponible", busy:"Occupé", dnd:"Ne pas déranger", away:"Absent"};
@@ -1223,7 +1222,7 @@ function watchGestion(){
       if(_gRev===null){ _gRev=rev; return; }
       if(rev===_gRev) return; _gRev=rev;
       clearTimeout(_gTimer);
-      _gTimer=setTimeout(()=>{ loadGestion().then(()=>{ if(GESTION_VIEWS.includes(view)) renderMain(); updateBadges&&updateBadges(); }); }, 3000);
+      _gTimer=setTimeout(()=>{ loadGestion().then(()=>{ if(GESTION_VIEWS.includes(view)) renderMain(); else if(view==="messages") MG.maj(); updateBadges&&updateBadges(); }); }, 3000);
     }, err=>{ console.warn("suivi Gestion :", err && err.code); _gWatch=null; });
   }catch(e){ console.warn("suivi Gestion :", e && e.message); }
 }
@@ -1280,7 +1279,7 @@ async function wsDelete(coll, id){ if(!FB_OK) return; await fbReady(); await fdb
 let presenceTimer = null;
 async function beat(){
   if(!FB_OK || !session) return;
-  try{ await fdb.collection("ws_presence").doc(String(session.userId)).set({ userId:session.userId, name:session.name, at:nowISO(), status:myStatus }); }catch(e){}
+  try{ await fdb.collection("ws_presence").doc(String(session.userId)).set({ userId:session.userId, name:session.name, at:nowISO(), status:myStatus }, { merge:true }); }catch(e){}
 }
 function startPresence(){ beat(); clearInterval(presenceTimer); presenceTimer=setInterval(beat, 60000); }
 
@@ -1290,23 +1289,16 @@ function attachListeners(){
   if(listenersAttached || !FB_OK) return; listenersAttached = true;
   let firstMsgs=true;
   listenMessages(rows=>{
-    const prevIds=new Set(wsMessages.map(m=>m._id));
-    const incoming = rows.filter(m=>!prevIds.has(m._id) && m.from!==session.userId);
-    wsMessages=rows;
-    // son : nouveau message de chat OU nouvel email pour moi
-    const ring = incoming.some(m=> (m.type==="chan"||m.type==="dm") || (m.type==="email" && !m.draft && (m.to||[]).includes(session.userId)) );
-    if(!firstMsgs && ring){ notifySound();
-      const chatMsg=incoming.find(m=>m.type==="chan"||m.type==="dm");
-      const mailMsg=incoming.find(m=>m.type==="email" && !m.draft && (m.to||[]).includes(session.userId));
-      if(chatMsg) pushNotif("Nouveau message · "+userName(chatMsg.from), (chatMsg.text||"").slice(0,80));
-      else if(mailMsg) pushNotif("Nouvel email · "+userName(mailMsg.from), mailMsg.subject||"");
-    }
+    const { neufs, muet } = MG.recevoir(rows, firstMsgs);          // messagerie : tri, son et notifications des messages
+    const mail=neufs.find(m=>m.type==="email" && !m.draft && (m.to||[]).includes(session.userId));
+    if(mail && !muet){ notifySound(); pushNotif("Nouvel email · "+userName(mail.from), mail.subject||""); }
+    if(firstMsgs) setTimeout(()=>{ if(session) MG.reprendre(); }, 3000);   // messages écrits hors connexion lors d'une visite précédente
     firstMsgs=false;
-    if(view==="messages") renderChatBody();
+    if(view==="messages") MG.maj();
     else if(view==="email") renderMain();
     updateBadges();
   });
-  listenWs("ws_tasks", rows=>{ wsTasks=rows; if(view==="tasks"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); updateBadges(); });
+  listenWs("ws_tasks", rows=>{ wsTasks=rows; if(view==="tasks"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); else if(view==="messages") MG.maj(); updateBadges(); });
   listenWs("ws_approvals", rows=>{ wsApprovals=rows; if(view==="approvals"||view==="home"||view==="feed") renderMain(); updateBadges(); });
   listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions"].includes(view)) renderMain(); updateBadges(); });
   listenWs("ws_leave", rows=>{ wsLeave=rows; if(view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
@@ -1315,7 +1307,7 @@ function attachListeners(){
   listenWs("ws_expenses", rows=>{ wsExpenses=rows; if(view==="expenses"||view==="home"||view==="feed") renderMain(); updateBadges(); });
   listenWs("portal_orders", rows=>{ webOrdersW=rows; if(view==="home"||view==="feed") renderMain(); });
   listenWs("portal_devis", rows=>{ webDevisW=rows; if(view==="home"||view==="feed") renderMain(); });
-  listenWs("ws_presence", rows=>{ wsPresence={}; rows.forEach(r=>wsPresence[r.userId]={at:r.at,status:r.status||"available"}); if(view==="team"||view==="messages") renderMain(); });
+  listenWs("ws_presence", rows=>{ wsPresence={}; rows.forEach(r=>wsPresence[r.userId]={at:r.at,status:r.status||"available",saisie:r.saisie||null}); if(view==="team") renderMain(); else if(view==="messages") MG.maj(); });
   // Messages / réclamations clients venant du portail (portal_threads)
   let firstThreads=true;
   listenWs("portal_threads", rows=>{
@@ -1401,7 +1393,7 @@ async function afterLogin(){
   startPresence();
   attachListeners();
   // recharge Gestion en arrière-plan pour les notifications (stock, commandes…)
-  loadGestion().then(()=>{ if(view==="home"||view==="notifications") renderMain(); });
+  loadGestion().then(()=>{ if(view==="home"||view==="notifications") renderMain(); else if(view==="messages") MG.maj(); });
   watchGestion();
   window.addEventListener("beforeunload", ()=>{ /* présence expirera d'elle-même */ });
 }
@@ -1433,19 +1425,6 @@ function computeNotifications(){
 }
 
 /* ============ BADGES (compteurs sidebar) ============ */
-function unreadCount(){
-  // messages non lus = messages des canaux + DM postérieurs à mon dernier passage (simplifié : non émis par moi aujourd'hui)
-  const last = (function(){ try{ return JSON.parse(localStorage.getItem("distrivia-ws-read")||"{}"); }catch(e){ return {}; } })();
-  let n=0;
-  wsMessages.forEach(m=>{
-    if(m.type!=="chan" && m.type!=="dm" && m.type!=="poll") return; // exclut email/signature
-    if(m.type==="dm" && m.to!==session.userId && m.from!==session.userId) return;
-    const key = m.channel || ("dm:"+[m.from,m.to].sort().join("-"));
-    const seen = last[key]||0;
-    if(m.from!==session.userId && new Date(m.created).getTime()>seen) n++;
-  });
-  return n;
-}
 function myTasksTodo(){ return wsTasks.filter(tk=>tk.assignee===session.userId && tk.status!=="done").length; }
 function pendingApprovals(){
   // à valider par moi : si je suis admin ou destinataire
@@ -1637,7 +1616,7 @@ function renderMobile(){
     <header class="m-top">
       ${onHome
         ? `<span class="m-logo">${logoMark(30)}</span><div class="m-ttl"><b>DISTRIVIA</b><i>Workspace</i></div>`
-        : `<button class="m-back" id="m-back">${icon('reply',20)}</button><div class="m-ttl"><b>${esc(title)}</b></div>`}
+        : `<button class="m-back" id="m-back">${icon('reply',20)}</button><div class="m-ttl"><b>${esc(view==="messages" ? MG.titreMobile() : title)}</b></div>`}
       <div class="m-actions">
         ${assistantDispo()?`<button class="m-ico" data-assistant onclick="openAssistant()" aria-label="Assistant">${icon("assistant",20)}</button>`:""}
         ${claudeDispo()?`<button class="m-ico" data-claude onclick="openClaude()" aria-label="Demander à Claude">${icon("claude",20)}</button>`:""}
@@ -1656,7 +1635,7 @@ function renderMobile(){
   </div>`;
   el("m-search").onclick=openCmdK;
   el("m-bell").onclick=()=>{ view="notifications"; render(); };
-  const back=el("m-back"); if(back) back.onclick=()=>{ view="home"; render(); };
+  const back=el("m-back"); if(back) back.onclick=()=>{ if(view==="messages" && MG.retour()) return; view="home"; render(); };
   document.querySelectorAll("[data-mtab]").forEach(b=> b.onclick=()=>{ const v=b.dataset.mtab; if(v==="__more"){ openMobileMenu(); } else { view=v; render(); } });
   // contenu : accueil = tuiles, sinon la vue normale
   if(onHome){ el("content").innerHTML=vMobileHome(); bindMobileHome(); updateBadges(); }
@@ -1740,7 +1719,7 @@ function renderCmdK(q){
   // clients
   webThreads.filter(t=> threadName(t).toLowerCase().includes(ql)).slice(0,4).forEach(t=> out.push({sec:"Clients", ic:"inbox", t:threadName(t), m:"conversation client", cmd:"client:"+t._id}));
   // messages
-  wsMessages.filter(m=> (m.type==="chan"||m.type==="dm") && !m.recalled && (m.text||"").toLowerCase().includes(ql)).slice(0,6).forEach(m=> out.push({sec:"Messages", ic:"chat", t:(m.text||"").slice(0,60), m:userName(m.from)+" · "+(m.channel?("#"+m.channel):"privé"), cmd:m.channel?("chan:"+m.channel):("dm:"+(m.from===session.userId?m.to:m.from))}));
+  wsMessages.filter(m=> (m.type==="chan"||m.type==="dm") && !m.recalled && (m.text||"").toLowerCase().includes(ql)).slice(0,6).forEach(m=> out.push({sec:"Messages", ic:"chat", t:(m.text||"").slice(0,60), m:userName(m.from)+" · "+(!m.channel?"privé":m.channel.startsWith("obj:")?"dossier":"#"+m.channel), cmd:"msg:"+m._id}));
   // annonces
   wsAnnouncements.filter(a=>(a.type==null||a.type==="announcement") && ((a.title||"").toLowerCase().includes(ql)||(a.body||"").toLowerCase().includes(ql))).slice(0,3).forEach(a=> out.push({sec:"Annonces", ic:"megaphone", t:a.title, m:"annonce", cmd:"nav:announcements"}));
   wsAnnouncements.filter(a=>a.type==="wiki" && ((a.title||"").toLowerCase().includes(ql)||(a.body||"").toLowerCase().includes(ql))).slice(0,4).forEach(a=> out.push({sec:"Base de connaissances", ic:"megaphone", t:a.title, m:a.cat||"wiki", cmd:"wiki:"+a._id}));
@@ -1753,8 +1732,8 @@ function bindCmdK(){
   document.querySelectorAll("#cmdk-res [data-cmd]").forEach(it=> it.onclick=()=>{
     const cmd=it.dataset.cmd; closeModal();
     if(cmd.startsWith("nav:")){ view=cmd.slice(4); render(); }
-    else if(cmd.startsWith("dm:")){ view="messages"; dmWith=+cmd.slice(3); render(); }
-    else if(cmd.startsWith("chan:")){ view="messages"; dmWith=null; currentChannel=cmd.slice(5); render(); }
+    else if(cmd.startsWith("dm:")) openDM(+cmd.slice(3));
+    else if(cmd.startsWith("msg:")) MG.voirMessage(cmd.slice(4));
     else if(cmd.startsWith("client:")){ view="clients"; activeClientThread=cmd.slice(7); render(); }
     else if(cmd.startsWith("wiki:")){ view="wiki"; activeWiki=cmd.slice(5); render(); }
   });
@@ -1966,67 +1945,8 @@ function bindHomeQuick(){
   document.querySelectorAll("[data-quickno]").forEach(b=> b.onclick=()=> decideApproval(b.dataset.quickno,"rejected"));
 }
 
-/* ============ MESSAGERIE ============ */
-function vMessages(){
-  const others = users.filter(u=>u.id!==session.userId && u.active!==false);
-  return `<div class="chat-shell">
-    <div class="chat-side">
-      <div class="sec">Canaux</div>
-      ${CHANNELS.map(ch=>{
-        const unread = chanUnread(ch.id);
-        return `<div class="chan ${!dmWith&&currentChannel===ch.id?'active':''}" data-chan="${ch.id}"><span style="color:var(--gris);font-weight:800">#</span>${ch.name}${unread?`<span class="badge">${unread}</span>`:""}</div>`;
-      }).join("")}
-      <div class="sec">Messages privés</div>
-      ${others.map(u=>{
-        const unread = dmUnread(u.id);
-        return `<div class="chan ${dmWith===u.id?'active':''}" data-dm="${u.id}"><span class="avatar sm">${initials(u.name)}</span>${esc(u.name.split(" ")[0])} <span class="dot ${statusDotClass(u.id)}" style="margin-left:4px"></span>${unread?`<span class="badge">${unread}</span>`:""}</div>`;
-      }).join("")||`<div class="muted" style="padding:8px 16px;font-size:12px">Aucun autre membre.</div>`}
-    </div>
-    <div class="chat-main">
-      <div class="chat-head" id="chat-head"></div>
-      <div class="chat-body" id="chat-body"></div>
-      <div id="reply-zone"></div>
-      <div id="attach-zone"></div>
-      <div class="chat-input">
-        <button class="btn ghost" id="msg-attach" title="Joindre un fichier" style="flex-shrink:0">${icon('plus',16)}</button>
-        <button class="btn ghost" id="msg-mic" title="Note vocale" style="flex-shrink:0">${icon('mic',16)}</button>
-        <button class="btn ghost" id="msg-poll" title="Créer un sondage" style="flex-shrink:0">${icon('approve',16)}</button>
-        <input type="file" id="msg-file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" style="display:none">
-        <textarea id="msg-input" rows="1" placeholder="Votre message…  (mentionnez avec @)"></textarea>
-        <button class="btn" id="msg-send">${icon('send',16)} Envoyer</button>
-      </div>
-    </div>
-  </div>`;
-}
-function currentThreadKey(){ return dmWith ? ("dm:"+[session.userId,dmWith].sort().join("-")) : ("chan:"+currentChannel); }
-function threadMessages(){
-  if(dmWith){ return wsMessages.filter(m=> m.type==="dm" && ((m.from===session.userId&&m.to===dmWith)||(m.from===dmWith&&m.to===session.userId))); }
-  return wsMessages.filter(m=> m.channel===currentChannel);
-}
-function chanUnread(chId){
-  const last=getRead("chan:"+chId);
-  return wsMessages.filter(m=>m.channel===chId && m.from!==session.userId && new Date(m.created).getTime()>last).length;
-}
-function dmUnread(uId){
-  const last=getRead("dm:"+[session.userId,uId].sort().join("-"));
-  return wsMessages.filter(m=>m.type==="dm" && m.from===uId && m.to===session.userId && new Date(m.created).getTime()>last).length;
-}
-function getRead(key){ try{ return (JSON.parse(localStorage.getItem("distrivia-ws-read")||"{}"))[key]||0; }catch(e){ return 0; } }
-function markRead(key){ try{ const o=JSON.parse(localStorage.getItem("distrivia-ws-read")||"{}"); o[key]=Date.now(); localStorage.setItem("distrivia-ws-read", JSON.stringify(o)); }catch(e){} }
-function renderChatHead(){
-  const h=el("chat-head"); if(!h) return;
-  if(dmWith){ const u=userById(dmWith); const stc=statusDotClass(dmWith); h.innerHTML=`<span class="avatar sm">${initials(u?u.name:"?")}</span> ${esc(u?u.name:"")} <span class="dot ${stc}"></span> <span class="muted" style="font-size:12px;font-weight:400">${isOnline(dmWith)?STATUS[statusOf(dmWith)]:"hors ligne"}</span>`; }
-  else { const ch=CHANNELS.find(c=>c.id===currentChannel); h.innerHTML=`<span style="color:var(--gris);font-weight:800;font-size:18px">#</span> <span>${ch.name}</span> <span class="muted" style="font-size:12px;font-weight:400">· canal d'équipe</span>`; }
-}
-function msgById(id){ return wsMessages.find(m=>m.id===id || m._id===id); }
-function renderMentions(text){
-  // surligne @Prénom + rend les liens cliquables
-  let html = esc(text).replace(/@([\wÀ-ÿ\-]+)/g, (full, name)=>{
-    const u=users.find(u=> u.name.split(" ")[0].toLowerCase()===name.toLowerCase() || u.name.toLowerCase()===name.toLowerCase() || (u.login||"").toLowerCase()===name.toLowerCase());
-    return u ? `<span class="mention">@${esc(u.name.split(" ")[0])}</span>` : full;
-  });
-  return linkify(html);
-}
+/* ============ MESSAGERIE : messagerie/messagerie.js ============ */
+// pièces jointes, aussi utilisées par les e-mails
 function attachmentHTML(m){
   const a=m.attachment; if(!a) return "";
   if(a.type==="image"){
@@ -2037,205 +1957,10 @@ function attachmentHTML(m){
   }
   return `<a class="file-chip" href="${a.data}" download="${esc(a.name||'fichier')}"><span class="file-ic">${icon('box',16)}<i>${esc(fileExtLabel(a.name,a.mime))}</i></span><span class="file-meta"><b>${esc(a.name||'fichier')}</b><span>${a.size?humanSize(a.size):""}</span></span></a>`;
 }
-function detectMentions(text){
-  const ids=[];
-  (text.match(/@([\wÀ-ÿ\-]+)/g)||[]).forEach(tok=>{
-    const name=tok.slice(1);
-    const u=users.find(u=> u.name.split(" ")[0].toLowerCase()===name.toLowerCase() || u.name.toLowerCase()===name.toLowerCase() || (u.login||"").toLowerCase()===name.toLowerCase());
-    if(u && !ids.includes(u.id)) ids.push(u.id);
-  });
-  return ids;
-}
-function pollHTML(m){
-  const p=m.poll; if(!p) return "";
-  const total=p.options.reduce((a,o)=>a+(o.votes||[]).length,0);
-  return `<div class="poll"><h5>${icon('approve',14)} ${esc(p.question)}</h5>
-    ${p.options.map((o,i)=>{ const v=(o.votes||[]).length; const pct=total?Math.round(v/total*100):0; const voted=(o.votes||[]).includes(session.userId);
-      return `<div class="poll-opt ${voted?'voted':''}" data-pollvote="${m.id||m._id}|${i}"><div class="fill" style="width:${pct}%"></div><span class="lab">${voted?icon('check',12)+' ':''}${esc(o.text)}</span><span class="pct">${pct}% (${v})</span></div>`;
-    }).join("")}
-    <div class="muted" style="font-size:11px;margin-top:4px">${total} vote${total>1?"s":""} · sondage de ${esc(userName(m.from))}</div>
-  </div>`;
-}
-function reactionsHTML(m){
-  const r=m.reactions||{}; const keys=Object.keys(r).filter(k=>(r[k]||[]).length);
-  const chips = keys.map(emo=>{ const arr=r[emo]||[]; const mine=arr.includes(session.userId); return `<span class="react-chip ${mine?'mine':''}" data-react="${m.id||m._id}|${emo}" title="${arr.map(id=>userName(id)).join(", ")}">${reactGlyph(emo)} ${arr.length}</span>`; }).join("");
-  return `<div class="reactions">${chips}<span class="react-add" data-reactadd="${m.id||m._id}" title="Réagir">${icon('plus',13)}</span></div>`;
-}
-function renderChatBody(){
-  const b=el("chat-body"); if(!b) return;
-  const msgs=threadMessages().sort((a,b)=>a.created<b.created?-1:1);
-  if(!msgs.length){ b.innerHTML=`<div class="empty">Démarrez la conversation.</div>`; }
-  else {
-    b.innerHTML = msgs.map(m=>{
-      const mine=m.from===session.userId;
-      const recalled=m.recalled;
-      let quote="";
-      if(m.replyToText){ quote=`<div class="quoted"><b>${esc(m.replyToName||"")}</b> : ${esc((m.replyToText||"").slice(0,90))}${(m.replyToText||"").length>90?"…":""}</div>`; }
-      const body = (m.type==="poll" || m.poll) ? pollHTML(m) : `${m.text?`<div class="txt">${recalled?"Message rappelé":renderMentions(m.text)}</div>`:""}${!recalled?attachmentHTML(m):""}`;
-      const actions = recalled ? "" : `<div class="actions">
-        <button title="Réagir" data-reactadd="${m.id||m._id}">${icon('plus',14)}</button>
-        <button title="Répondre" data-reply="${m.id||m._id}">${icon('reply',14)}</button>
-        ${mine?`<button title="Rappeler" data-recall="${m.id||m._id}">${icon('recall',14)}</button>`:""}
-      </div>`;
-      return `<div class="msg ${mine?'mine':''} ${recalled?'recalled':''}">
-        ${mine?"":`<div class="avatar sm">${initials(userName(m.from))}</div>`}
-        <div style="max-width:100%">
-          <div class="bubble">${mine?"":`<div class="who">${esc(userName(m.from))}</div>`}${quote}${body}<div class="tm">${clockHM(m.created)}</div></div>
-          ${recalled?"":reactionsHTML(m)}
-        </div>
-        ${actions}
-      </div>`;
-    }).join("");
-  }
-  b.scrollTop=b.scrollHeight;
-  b.querySelectorAll("[data-reply]").forEach(btn=> btn.onclick=()=>{ replyTo=msgById(btn.dataset.reply); renderReplyZone(); const i=el("msg-input"); if(i) i.focus(); });
-  b.querySelectorAll("[data-recall]").forEach(btn=> btn.onclick=()=> recallMessage(btn.dataset.recall));
-  b.querySelectorAll("[data-reactadd]").forEach(btn=> btn.onclick=(e)=>{ e.stopPropagation(); openReactPop(btn, btn.dataset.reactadd); });
-  b.querySelectorAll("[data-react]").forEach(ch=> ch.onclick=()=>{ const [id,emo]=ch.dataset.react.split("|"); toggleReaction(id,emo); });
-  b.querySelectorAll("[data-pollvote]").forEach(o=> o.onclick=()=>{ const [id,idx]=o.dataset.pollvote.split("|"); votePoll(id,+idx); });
-  b.querySelectorAll("[data-img]").forEach(im=> im.onclick=()=> openLightbox(im.dataset.img));
-  markRead(currentThreadKey()); updateBadges();
-}
 function openLightbox(src){
   el("modal").innerHTML=`<div class="modalbg" id="lb-bg" style="background:rgba(10,18,30,.9)"><img src="${src}" style="max-width:94vw;max-height:90vh;border-radius:10px"><button class="x" style="position:absolute;top:18px;right:22px;color:#fff;font-size:34px" onclick="closeModal()">×</button></div>`;
   el("lb-bg").onclick=e=>{ if(e.target.id==="lb-bg") closeModal(); };
 }
-function openReactPop(anchor, msgId){
-  const ex=document.querySelector(".react-pop"); if(ex) ex.remove();
-  const pop=document.createElement("div"); pop.className="react-pop";
-  pop.innerHTML=REACTIONS.map(e=>`<span data-e="${e}">${reactGlyph(e)}</span>`).join("");
-  document.body.appendChild(pop);
-  const r=anchor.getBoundingClientRect();
-  pop.style.top=(r.top-46+window.scrollY)+"px"; pop.style.left=Math.max(8,r.left-60)+"px";
-  pop.querySelectorAll("span").forEach(s=> s.onclick=(ev)=>{ ev.stopPropagation(); toggleReaction(msgId, s.dataset.e); pop.remove(); });
-  setTimeout(()=>document.addEventListener("click", ()=>pop.remove(), {once:true}), 10);
-}
-async function toggleReaction(msgId, emo){
-  const m=msgById(msgId); if(!m) return;
-  const reactions=JSON.parse(JSON.stringify(m.reactions||{}));
-  reactions[emo]=reactions[emo]||[];
-  const i=reactions[emo].indexOf(session.userId);
-  if(i>=0){ reactions[emo].splice(i,1); if(!reactions[emo].length) delete reactions[emo]; }
-  else reactions[emo].push(session.userId);
-  try{ await wsUpdate("ws_messages", m._id||m.id, { reactions }); }catch(e){}
-}
-async function votePoll(msgId, idx){
-  const m=msgById(msgId); if(!m||!m.poll) return;
-  const poll=JSON.parse(JSON.stringify(m.poll));
-  poll.options.forEach((o,i)=>{ o.votes=o.votes||[]; const p=o.votes.indexOf(session.userId); if(i===idx){ if(p<0) o.votes.push(session.userId); else o.votes.splice(p,1); } else if(p>=0 && !poll.multi){ o.votes.splice(p,1); } });
-  try{ await wsUpdate("ws_messages", m._id||m.id, { poll }); }catch(e){}
-}
-window.toggleReaction=toggleReaction; window.votePoll=votePoll;
-function renderReplyZone(){
-  const z=el("reply-zone"); if(!z) return;
-  if(!replyTo){ z.innerHTML=""; return; }
-  z.innerHTML=`<div class="reply-preview">${icon('reply',14)}<div class="rp-txt">Réponse à <b>${esc(userName(replyTo.from))}</b> : ${esc((replyTo.text||"").slice(0,70))}</div><span class="rp-x" id="rp-cancel">${icon('x',16)}</span></div>`;
-  const x=el("rp-cancel"); if(x) x.onclick=()=>{ replyTo=null; renderReplyZone(); };
-}
-async function recallMessage(id){
-  const m=msgById(id); if(!m) return;
-  confirmDialog("Rappeler ce message ? Il sera remplacé par « Message rappelé » pour tout le monde (style Outlook).", async ()=>{
-    await wsUpdate("ws_messages", m._id||m.id, { recalled:true, text:"", reactions:{}, recalledAt:nowISO() });
-    toast("Message rappelé");
-  }, {title:"Rappeler le message", ok:"Rappeler", danger:true});
-}
-function pollDialog(){
-  openModal(`<div class="row" style="justify-content:space-between"><h3>${icon('approve',16)} Nouveau sondage</h3><button class="x" onclick="closeModal()">×</button></div>
-    <label>Question</label><input id="pl-q" placeholder="Ex. On livre Touba lundi ou mardi ?">
-    <label>Options</label>
-    <div id="pl-opts">
-      <input class="pl-o" placeholder="Option 1" style="margin-bottom:6px">
-      <input class="pl-o" placeholder="Option 2" style="margin-bottom:6px">
-    </div>
-    <button class="btn ghost sm" id="pl-add">+ Ajouter une option</button>
-    <label style="display:flex;align-items:center;gap:8px;text-transform:none;margin-top:10px"><input type="checkbox" id="pl-multi" style="width:auto"> Autoriser plusieurs choix</label>
-    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="pl-send">Publier le sondage</button></div>`);
-  el("pl-add").onclick=()=>{ const i=document.createElement("input"); i.className="pl-o"; i.placeholder="Option "+ (document.querySelectorAll(".pl-o").length+1); i.style.marginBottom="6px"; el("pl-opts").appendChild(i); };
-  el("pl-send").onclick=async ()=>{
-    const q=el("pl-q").value.trim(); const opts=[...document.querySelectorAll(".pl-o")].map(i=>i.value.trim()).filter(Boolean);
-    if(!q) return toast("Question requise"); if(opts.length<2) return toast("Au moins 2 options");
-    const poll={ question:q, multi:el("pl-multi").checked, options:opts.map(t=>({text:t, votes:[]})) };
-    const base = dmWith ? { id:uid(), type:"dm", from:session.userId, to:dmWith, poll, text:"[sondage] "+q, created:nowISO() }
-                        : { id:uid(), type:"chan", channel:currentChannel, from:session.userId, poll, text:"[sondage] "+q, created:nowISO() };
-    if(dmWith) base.type="poll", base.to=dmWith;
-    await wsAdd("ws_messages", base); closeModal(); toast("Sondage publié ✓");
-  };
-}
-function bindMessages(){
-  document.querySelectorAll("[data-chan]").forEach(c=> c.onclick=()=>{ dmWith=null; currentChannel=c.dataset.chan; replyTo=null; pendingAttach=null; renderMain(); });
-  document.querySelectorAll("[data-dm]").forEach(c=> c.onclick=()=>{ dmWith=+c.dataset.dm; replyTo=null; pendingAttach=null; renderMain(); });
-  renderChatHead(); renderChatBody(); renderReplyZone(); renderAttachZone();
-  const inp=el("msg-input"), send=el("msg-send"), poll=el("msg-poll"), attach=el("msg-attach"), fileInp=el("msg-file");
-  const doSend = async ()=>{
-    const txt=(inp.value||"").trim();
-    if(!txt && !pendingAttach){ toast("Écrivez un message ou joignez un fichier"); inp.focus(); return; }
-    inp.value="";
-    const mentions=detectMentions(txt);
-    const base = dmWith
-      ? { id:uid(), type:"dm", from:session.userId, to:dmWith, text:txt, mentions, created:nowISO() }
-      : { id:uid(), type:"chan", channel:currentChannel, from:session.userId, text:txt, mentions, created:nowISO() };
-    if(replyTo){ base.replyToId=replyTo.id||replyTo._id; base.replyToText=replyTo.text||""; base.replyToName=userName(replyTo.from); }
-    if(pendingAttach){ base.attachment=pendingAttach; }
-    replyTo=null; const hadAttach=pendingAttach; pendingAttach=null; renderReplyZone(); renderAttachZone();
-    try{ await wsAdd("ws_messages", base); }catch(e){ toast("Échec d'envoi (fichier trop lourd ?)"); inp.value=txt; pendingAttach=hadAttach; renderAttachZone(); }
-  };
-  if(send) send.onclick=doSend;
-  if(poll) poll.onclick=pollDialog;
-  if(attach) attach.onclick=()=> fileInp && fileInp.click();
-  if(fileInp) fileInp.onchange=async (e)=>{
-    const f=e.target.files[0]; if(!f) return; fileInp.value="";
-    try{
-      if(/^image\//.test(f.type)){
-        const data=await compressImage(f, 1100, 0.7);
-        pendingAttach={ type:"image", name:f.name, data };
-      } else {
-        if(f.size > 680*1024){ toast("Fichier trop lourd (max ~680 Ko). Partagez plutôt un lien Drive/WeTransfer."); return; }
-        const data=await fileToDataURL(f);
-        pendingAttach={ type:"file", name:f.name, mime:f.type||"", size:f.size, data };
-      }
-      renderAttachZone();
-    }catch(err){ toast("Impossible de lire ce fichier"); }
-  };
-  if(inp) inp.onkeydown=e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); doSend(); } };
-  const mic=el("msg-mic"); if(mic) mic.onclick=toggleRecording;
-}
-let mediaRec=null, recChunks=[], recTimer=null, recStart=0;
-async function toggleRecording(){
-  const mic=el("msg-mic");
-  if(mediaRec && mediaRec.state==="recording"){ mediaRec.stop(); return; }
-  if(!navigator.mediaDevices || !window.MediaRecorder){ return toast("Enregistrement audio non supporté par ce navigateur"); }
-  try{
-    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-    let mime="audio/webm"; if(window.MediaRecorder.isTypeSupported && !MediaRecorder.isTypeSupported(mime)){ mime= MediaRecorder.isTypeSupported("audio/mp4")?"audio/mp4":""; }
-    mediaRec = mime ? new MediaRecorder(stream, {mimeType:mime, audioBitsPerSecond:24000}) : new MediaRecorder(stream);
-    recChunks=[]; recStart=Date.now();
-    mediaRec.ondataavailable=e=>{ if(e.data.size) recChunks.push(e.data); };
-    mediaRec.onstop=async ()=>{
-      stream.getTracks().forEach(t=>t.stop());
-      if(recTimer){ clearInterval(recTimer); recTimer=null; }
-      const dur=Math.round((Date.now()-recStart)/1000);
-      if(mic){ mic.classList.remove("recording"); mic.innerHTML=icon('mic',16); }
-      const blob=new Blob(recChunks, {type:mediaRec.mimeType||"audio/webm"});
-      if(blob.size>680*1024){ return toast("Note vocale trop longue (max ~60s)"); }
-      const data=await fileToDataURL(blob);
-      pendingAttach={ type:"audio", name:"note-vocale", mime:blob.type, size:blob.size, dur, data };
-      renderAttachZone();
-    };
-    mediaRec.start();
-    if(mic){ mic.classList.add("recording"); }
-    recTimer=setInterval(()=>{ const s=Math.round((Date.now()-recStart)/1000); if(mic) mic.innerHTML=`<span style="font-size:12px;color:#fff">● ${s}s</span>`; if(s>=60 && mediaRec.state==="recording") mediaRec.stop(); }, 250);
-    toast("Enregistrement… reclic pour arrêter");
-  }catch(e){ toast("Micro non autorisé"); }
-}
-function renderAttachZone(){
-  const z=el("attach-zone"); if(!z) return;
-  if(!pendingAttach){ z.innerHTML=""; return; }
-  const a=pendingAttach;
-  const preview = a.type==="image" ? `<img src="${a.data}" style="height:40px;border-radius:6px">` : a.type==="audio" ? `${icon('mic',16)}<audio controls src="${a.data}" style="height:32px"></audio>` : `<span class="file-ic">${icon('box',16)}<i>${esc(fileExtLabel(a.name,a.mime))}</i></span>`;
-  z.innerHTML=`<div class="reply-preview" style="border-left-color:var(--vert)">${preview}<div class="rp-txt">${a.type==="audio"?"Note vocale":"Pièce jointe : <b>"+esc(a.name||'fichier')+"</b>"}${a.size?` · ${humanSize(a.size)}`:""}</div><span class="rp-x" id="att-cancel">${icon('x',16)}</span></div>`;
-  const x=el("att-cancel"); if(x) x.onclick=()=>{ pendingAttach=null; renderAttachZone(); };
-}
-window.recallMessage=recallMessage;
 
 /* ============ EMAIL (style Outlook, interne à l'équipe) ============ */
 /* Emails et signatures stockés dans ws_messages (type:"email" / "signature")
@@ -2929,7 +2654,7 @@ function vTeam(){
     </div>`).join("")}
   </div>`;
 }
-function openDM(id){ view="messages"; dmWith=id; render(); }
+function openDM(id){ if(id!==session.userId) MG.aller(MG.cleDm(session.userId, id)); }
 window.openDM=openDM;
 
 /* ============ NOTIFICATIONS ============ */
@@ -3778,6 +3503,7 @@ function vDeliveries(){
               ${d.planned&&d.col!=="livree"?`<span class="pill">${esc(d.planned)}</span>`:""}
             </div>
             ${d.lastMotif&&d.col==="suivi"?`<div class="muted" style="font-size:11.5px;margin-top:6px">« ${esc(d.lastMotif)} »</div>`:""}
+            ${`<button class="btn ghost sm" style="margin-top:8px" onclick="MG.aller('chan:obj:cmd:${esc(d.o.id)}')">${icon('chat',12)} En discuter</button>`}
             ${d.address&&d.col!=="livree"?`<a class="btn ghost sm" style="margin-top:8px" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.address)}" target="_blank" rel="noopener">${icon('home',12)} Voir sur la carte</a>`:""}
           </div>`).join("")||`<p class="muted" style="font-size:12px;padding:8px">—</p>`}
       </div>`).join("")}
