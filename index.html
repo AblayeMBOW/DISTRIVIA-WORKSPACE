@@ -876,6 +876,7 @@ td.num,th.num{white-space:nowrap;}
 <link rel="stylesheet" href="messagerie/messagerie.css">
 <link rel="stylesheet" href="taches/automatiques.css">
 <link rel="stylesheet" href="design/habillage.css">
+<link rel="stylesheet" href="suivi/suivi.css">
 </head>
 <body>
 <div id="root"></div>
@@ -913,6 +914,9 @@ td.num,th.num{white-space:nowrap;}
 <script src="design/dessins.js"></script>
 <script src="messagerie/messagerie.js"></script>
 <script src="taches/automatiques.js"></script>
+<script src="suivi/historique.js"></script>
+<script src="suivi/rappels.js"></script>
+<script src="suivi/projets.js"></script>
 <script>
 
 /* ===== Garde universelle anti double-clic (anti-doublon) =====
@@ -1194,7 +1198,9 @@ function wsPeut(d){
   return Array.isArray(a.permissions) ? def[1].some(k=>a.permissions.includes(k)) : def[0].some(k=>(a.perms||{})[k]===true);
 }
 const VUE_DROIT = { dashboard:"finance", crm:"creances" };        // les autres écrans restent ouverts à toute l'équipe
-const wsVoit = v => !VUE_DROIT[v] || wsPeut(VUE_DROIT[v]);
+const VUE_ADMIN = ["historique"];                                  // journal lisible par les administrateurs seulement (règle audit_log)
+const wsVoit = v => VUE_ADMIN.includes(v) ? !!isAdmin() : !VUE_DROIT[v] || wsPeut(VUE_DROIT[v]);
+const estAnnonce = a => !a.type || a.type==="announcement";        // ws_announcements porte aussi réunions, pages, relances, décisions, projets
 const ALERTE_DROIT = { Encaissement:"creances", Clients:"creances", Prix:"prix", Caisse:"caisse", Objectifs:"finance" };
 function wsAlertes(){ return gestionState ? distriviaAlerts(gestionState, today()).filter(a=>!ALERTE_DROIT[a.cat] || wsPeut(ALERTE_DROIT[a.cat])) : []; }
 const OBJ_DROIT = { ca_month:"finance", enc_month:"finance" };
@@ -1328,9 +1334,9 @@ function listenMessages(cb){
   });
   return ()=>unsub.forEach(u=>u());
 }
-async function wsAdd(coll, row){ if(!FB_OK) return; await fbReady(); await fdb.collection(coll).doc(row.id).set(row); }
-async function wsUpdate(coll, id, patch){ if(!FB_OK) return; await fbReady(); await fdb.collection(coll).doc(id).update(patch); }
-async function wsDelete(coll, id){ if(!FB_OK) return; await fbReady(); await fdb.collection(coll).doc(id).delete(); }
+async function wsAdd(coll, row){ if(!FB_OK) return; await fbReady(); const a=HA.avant(coll, row.id); await fdb.collection(coll).doc(row.id).set(row); HA.cree(coll, row, a); }
+async function wsUpdate(coll, id, patch){ if(!FB_OK) return; await fbReady(); const a=HA.avant(coll, id); await fdb.collection(coll).doc(id).update(HA.completer(coll, id, a, patch)); HA.modifie(coll, id, a, patch); }
+async function wsDelete(coll, id){ if(!FB_OK) return; await fbReady(); const a=HA.avant(coll, id); await fdb.collection(coll).doc(id).delete(); HA.supprime(coll, id, a); }
 
 // présence : signale que je suis en ligne (heartbeat)
 let presenceTimer = null;
@@ -1349,15 +1355,16 @@ function attachListeners(){
     const { neufs, muet } = MG.recevoir(rows, firstMsgs);          // messagerie : tri, son et notifications des messages
     const mail=neufs.find(m=>m.type==="email" && !m.draft && (m.to||[]).includes(session.userId));
     if(mail && !muet){ notifySound(); pushNotif("Nouvel email · "+userName(mail.from), mail.subject||""); }
+    RP.recevoir(rows);
     if(firstMsgs) setTimeout(()=>{ if(session) MG.reprendre(); }, 3000);   // messages écrits hors connexion lors d'une visite précédente
     firstMsgs=false;
     if(view==="messages") MG.maj();
     else if(view==="email"||view==="home") renderMain();
     updateBadges();
   });
-  listenWs("ws_tasks", rows=>{ wsTasks=TA.recevoir(rows); if(view==="tasks"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); else if(view==="messages") MG.maj(); updateBadges(); });
+  listenWs("ws_tasks", rows=>{ wsTasks=TA.recevoir(rows); RP.tachesLues(); if(view==="tasks"||view==="projects"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); else if(view==="messages") MG.maj(); updateBadges(); });
   listenWs("ws_approvals", rows=>{ wsApprovals=rows; if(view==="approvals"||view==="home"||view==="feed") renderMain(); updateBadges(); });
-  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; TA.signaler("annonces"); if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions"].includes(view)) renderMain(); updateBadges(); });
+  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; TA.signaler("annonces"); if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions","projects","tasks"].includes(view)) renderMain(); updateBadges(); });
   listenWs("ws_leave", rows=>{ wsLeave=rows; TA.signaler("conges"); if(view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
   listenWs("ws_objectives", rows=>{ wsObjectives=rows; if(view==="objectives"||view==="home"||view==="feed") renderMain(); });
   listenWs("ws_attendance", rows=>{ wsAttendance=rows; if(view==="attendance"||view==="home"||view==="team") renderMain(); });
@@ -1449,7 +1456,7 @@ function logout(){
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
   session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
-  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); render();
+  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); render();
 }
 window.logout=logout;
 async function afterLogin(){
@@ -1479,6 +1486,8 @@ function computeNotifications(){
       if(days>=15) out.push({ic:icon("money",18), urgent:days>=30, txt:`Facture <b>${esc(o.invoiceNum)}</b> impayée depuis ${days} j — reste ${(total-paid).toLocaleString("fr-FR").replace(/[\s\u202f\u00a0]/g," ")} F`, go:"notifications"});
     }
   });
+  // rappels arrivés à l'heure
+  RP.dus().forEach(r=> out.push({ic:icon("clock",18), urgent:true, txt:`Rappel : <b>${esc(r.text)}</b>`, go:"rappels"}));
   // tâches en retard qui me concernent
   wsTasks.forEach(tk=>{
     if(tk.status!=="done" && tk.due && tk.due<today()){
@@ -1499,6 +1508,7 @@ function updateBadges(){
   set("messages", unreadCount());
   set("email", emailUnreadCount());
   set("tasks", myTasksTodo());
+  set("rappels", RP.nonFaits());
   set("approvals", pendingApprovals());
   set("clients", webThreads.filter(t=>t.unreadForAdmin).length);
   const urgent = computeNotifications().filter(x=>x.urgent).length;
@@ -1518,13 +1528,16 @@ const NAV = [
   ["crm","Relances clients","phone"],
   ["meeting","Salle de réunion","video"],
   ["tasks","Tâches","task"],
+  ["projects","Projets","target"],
+  ["rappels","Rappels","clock"],
   ["deliveries","Livraisons","truck"],
   ["calendar","Calendrier","calendar"],
   ["wiki","Base de connaissances","book"],
   ["decisions","Registre des décisions","scale"],
   ["approvals","Validations","approve"],
   ["announcements","Annonces","megaphone"],
-  ["objectives","Objectifs","target"],
+  ["objectives","Objectifs","chart"],
+  ["historique","Historique","recall"],
   ["performance","Performance","trophy"],
   ["leave","Congés","leave"],
   ["attendance","Pointage","timeclock"],
@@ -1534,13 +1547,13 @@ const NAV = [
 ];
 /* Menu rangé par usage (les notifications sont derrière la cloche) */
 const NAV_GROUPES = [
-  ["", ["home","tasks","messages","email","calendar"]],
+  ["", ["home","tasks","projects","rappels","messages","email","calendar"]],
   ["Clients", ["clients","crm","deliveries"]],
-  ["Pilotage", ["dashboard","feed","objectives","performance"]],
+  ["Pilotage", ["dashboard","feed","objectives","performance","historique"]],
   ["Équipe", ["team","meeting","announcements","approvals","leave","attendance","expenses"]],
   ["Documents", ["wiki","decisions"]],
 ];
-const VIEW_TITLES = {decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Calendrier",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
+const VIEW_TITLES = {projects:"Projets",rappels:"Rappels",historique:"Historique des actions",decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Calendrier",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
 
 const _UA_MOBILE = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(navigator.userAgent||"");
 function isMobile(){
@@ -1662,6 +1675,7 @@ function mBadge(v){
   if(v==="messages") return unreadCount();
   if(v==="email") return emailUnreadCount();
   if(v==="tasks") return myTasksTodo();
+  if(v==="rappels") return RP.nonFaits();
   if(v==="clients") return webThreads.filter(t=>t.unreadForAdmin).length;
   if(v==="approvals") return pendingApprovals();
   if(v==="expenses") return isAdmin()?pendingExpenses():0;
@@ -1706,11 +1720,12 @@ function renderMobile(){
 }
 function vMobileHome(){
   return `<div class="m-hero"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}${ART.bande()}</div>
-  <div class="m-corps">${tuiles()}${pTaches(4)}${pValider()}${wsAlertsPanel(4)}${pAnnonces()}${pObjectifs()}${pActivite(4)}</div>`;
+  <div class="m-corps">${tuiles()}${RP.panneau()}${pTaches(4)}${pValider()}${PJ.panneau()}${wsAlertsPanel(4)}${pAnnonces()}${pObjectifs()}${pActivite(4)}</div>`;
 }
 function bindMobileHome(){ bindHomeQuick(); }
 /* Téléphone : dans les e-mails, les clients et la base de connaissances, la flèche ramène d'abord à la liste */
 function fermerLecture(){
+  if(view==="projects") return PJ.retour();
   if(view==="email" && activeEmail) activeEmail=null; else if(view==="clients" && activeClientThread) activeClientThread=null; else if(view==="wiki" && activeWiki) activeWiki=null; else return false;
   renderMain(); return true;
 }
@@ -1780,12 +1795,13 @@ function renderCmdK(q){
   users.filter(u=>u.active!==false && u.name.toLowerCase().includes(ql)).slice(0,4).forEach(u=> out.push({sec:"Collègues", ic:"users", t:u.name, m:u.role==="admin"?"Admin":"Employé", cmd:"dm:"+u.id}));
   // tâches
   wsTasks.filter(tk=> (tk.title||"").toLowerCase().includes(ql)).slice(0,5).forEach(tk=> out.push({sec:"Tâches", ic:"task", t:tk.title, m:userName(tk.assignee)+" · "+(tk.status==="done"?"terminé":tk.status==="doing"?"en cours":"à faire"), cmd:"nav:tasks"}));
+  PJ.tous().filter(p=> (p.title||"").toLowerCase().includes(ql)).slice(0,4).forEach(p=> out.push({sec:"Projets", ic:"target", t:p.title, m:PJ.fin(p).toLowerCase(), cmd:"projet:"+p._id}));
   // clients
   webThreads.filter(t=> threadName(t).toLowerCase().includes(ql)).slice(0,4).forEach(t=> out.push({sec:"Clients", ic:"inbox", t:threadName(t), m:"conversation client", cmd:"client:"+t._id}));
   // messages
   wsMessages.filter(m=> (m.type==="chan"||m.type==="dm") && !m.recalled && (m.text||"").toLowerCase().includes(ql)).slice(0,6).forEach(m=> out.push({sec:"Messages", ic:"chat", t:(m.text||"").slice(0,60), m:userName(m.from)+" · "+(!m.channel?"privé":m.channel.startsWith("obj:")?"dossier":"#"+m.channel), cmd:"msg:"+m._id}));
   // annonces
-  wsAnnouncements.filter(a=>(a.type==null||a.type==="announcement") && ((a.title||"").toLowerCase().includes(ql)||(a.body||"").toLowerCase().includes(ql))).slice(0,3).forEach(a=> out.push({sec:"Annonces", ic:"megaphone", t:a.title, m:"annonce", cmd:"nav:announcements"}));
+  wsAnnouncements.filter(a=>estAnnonce(a) && ((a.title||"").toLowerCase().includes(ql)||(a.body||"").toLowerCase().includes(ql))).slice(0,3).forEach(a=> out.push({sec:"Annonces", ic:"megaphone", t:a.title, m:"annonce", cmd:"nav:announcements"}));
   wsAnnouncements.filter(a=>a.type==="wiki" && ((a.title||"").toLowerCase().includes(ql)||(a.body||"").toLowerCase().includes(ql))).slice(0,4).forEach(a=> out.push({sec:"Base de connaissances", ic:"megaphone", t:a.title, m:a.cat||"wiki", cmd:"wiki:"+a._id}));
   if(!out.length){ res.innerHTML=`<div class="cmdk-item"><span class="ct muted">Aucun résultat pour « ${esc(q)} »</span></div>`; return; }
   let html="", lastSec="";
@@ -1799,12 +1815,20 @@ function bindCmdK(){
     else if(cmd.startsWith("dm:")) openDM(+cmd.slice(3));
     else if(cmd.startsWith("msg:")) MG.voirMessage(cmd.slice(4));
     else if(cmd.startsWith("client:")){ view="clients"; activeClientThread=cmd.slice(7); render(); }
+    else if(cmd.startsWith("projet:")) PJ.ouvrir(cmd.slice(7));
     else if(cmd.startsWith("wiki:")){ view="wiki"; activeWiki=cmd.slice(5); render(); }
   });
 }
 function toggleSb(){ sbOpen=!sbOpen; const s=el("sidebar"); if(s) s.classList.toggle("open", sbOpen); }
 window.toggleSb=toggleSb;
 
+/* Écran redessiné parce qu'un collègue a changé quelque chose : ce qui est en train d'être écrit reste en place */
+function garderSaisie(c, dessiner){
+  const V=[...c.querySelectorAll("input[id],select[id]")].map(x=>[x.id, x.value]), a=document.activeElement, id=a && c.contains(a) ? a.id : "", pos=id && a.type!=="date" ? a.selectionStart : null, cle=c.dataset.vue===view;
+  c.dataset.vue=view; dessiner(); if(!cle) return;
+  V.forEach(([k,v])=>{ const x=el(k); if(x && v && x.value!==v){ x.value=v; if(x.oninput) x.oninput({target:x}); } });
+  const f=id && el(id); if(f){ f.focus(); if(pos!=null && f.setSelectionRange) try{ f.setSelectionRange(pos, pos); }catch(e){} }
+}
 function renderMain(){
   assistantSync();
   const c=el("content"); if(!c) return;
@@ -1822,6 +1846,9 @@ function renderMain(){
   else if(view==="clients"){ c.innerHTML=vClients(); bindClients(); }
   else if(view==="meeting"){ c.innerHTML=vMeeting(); bindMeeting(); }
   else if(view==="tasks"){ c.innerHTML=vTasks(); bindTasks(); }
+  else if(view==="projects") garderSaisie(c, ()=>{ c.innerHTML=PJ.vue(); PJ.brancher(); });
+  else if(view==="rappels") garderSaisie(c, ()=>{ c.innerHTML=RP.vue(); RP.brancher(); });
+  else if(view==="historique"){ c.innerHTML=HA.vue(); HA.brancher(); }
   else if(view==="calendar"){ c.innerHTML=vCalendar(); bindCalendar(); }
   else if(view==="performance"){ c.innerHTML=vPerformance(); }
   else if(view==="approvals"){ c.innerHTML=vApprovals(); bindApprovals(); }
@@ -1832,7 +1859,7 @@ function renderMain(){
   else if(view==="expenses"){ c.innerHTML=vExpenses(); bindExpenses(); }
   else if(view==="team"){ c.innerHTML=vTeam(); }
   else if(view==="notifications") c.innerHTML=vNotifications();
-  updateBadges();
+  RP.passer();                                                       // met aussi les compteurs à jour
   if(isMobile() && view!=="home" && view!=="messages") adapterMobile(c);
 }
 
@@ -1899,7 +1926,7 @@ function pValider(){
   </section>`;
 }
 function pAnnonces(){
-  const L=wsAnnouncements.filter(a=>!["meeting","wiki","crm","delivery","decision"].includes(a.type)).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1)).slice(0,3);
+  const L=wsAnnouncements.filter(estAnnonce).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1)).slice(0,3);
   return L.length?`<section class="panel"><h3>Annonces <button class="lien" onclick="goView('announcements')">Toutes</button></h3>
     ${L.map(a=>`<div class="annonce"><b>${esc(a.title)}</b><p>${esc((a.body||"").slice(0,140))}${(a.body||"").length>140?"…":""}</p><span>${a.pinned?"Épinglée, ":""}${esc(userName(a.author))}, ${timeAgo(a.created)}</span></div>`).join("")}</section>`:"";
 }
@@ -1914,7 +1941,7 @@ function pActivite(max){
 function vHome(){
   return `<div class="hm-band"><div class="hm-t"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}</div>${ART.bande()}</div>
   ${tuiles()}
-  <div class="hm-g"><div>${pTaches(6)}${pValider()}${webSalesPanel()}${pActivite(6)}</div><div>${wsAlertsPanel(5)}${pAnnonces()}${pObjectifs()}</div></div>`;
+  <div class="hm-g"><div>${RP.panneau()}${pTaches(6)}${pValider()}${webSalesPanel()}${pActivite(6)}</div><div>${wsAlertsPanel(5)}${PJ.panneau()}${pAnnonces()}${pObjectifs()}</div></div>`;
 }
 function goView(v){ view=v; render(); }
 window.goView=goView;
@@ -1936,7 +1963,8 @@ function buildActivityFeed(){
   });
   wsAnnouncements.forEach(a=>{
     if(a.type==="meeting"){ push(a.created, "equipe", "video", "var(--terra)", `<b>${esc(userName(a.author))}</b> a démarré une réunion`); return; }
-    if(["wiki","crm","delivery","decision"].includes(a.type)) return;
+    if(a.type==="projet"){ push(a.created, "tasks", "target", "var(--ds-info)", `<b>${esc(userName(a.author))}</b> a ouvert le projet « ${esc(a.title)} »`); if(a.closedAt) push(a.closedAt, "tasks", a.status==="termine"?"check":"x", a.status==="termine"?"var(--vert)":"var(--ds-text-3)", `Projet « ${esc(a.title)} » ${a.status==="termine"?"terminé ✓":"abandonné"}`); return; }
+    if(!estAnnonce(a)) return;
     push(a.created, "equipe", "megaphone", "var(--terra)", `<b>${esc(userName(a.author))}</b> a publié l'annonce « ${esc(a.title)} »`);
   });
   wsLeave.filter(l=>wsPeut("rh")||concerne(l.user)).forEach(l=>{
@@ -1993,6 +2021,7 @@ function bindHomeQuick(){
   document.querySelectorAll("[data-quickok]").forEach(b=> b.onclick=()=> decideApproval(b.dataset.quickok,"approved"));
   document.querySelectorAll("[data-quickno]").forEach(b=> b.onclick=()=> decideApproval(b.dataset.quickno,"rejected"));
   document.querySelectorAll("[data-htask]").forEach(b=> b.onclick=()=>{ const tk=wsTasks.find(t=>t._id===b.dataset.htask); if(tk) taskDialog(tk); });
+  PJ.brancherPanneau();
   const p=el("hm-pointer"); if(p) p.onclick=pointer; const n=el("hm-tache"); if(n) n.onclick=()=>taskDialog(null);
 }
 
@@ -2363,7 +2392,6 @@ function bindMeeting(){
 /* ============ TÂCHES (Kanban) ============ */
 let taskFilter = "all"; // all | mine | auto
 function vTasks(){
-  const cols=[["todo","À faire"],["doing","En cours"],["done","Terminé"]];
   const visible = wsTasks.filter(tk=> taskFilter==="all" ? true : taskFilter==="auto" ? TA.estAuto(tk) : tk.assignee===session.userId);
   return `
   <div class="row barre">
@@ -2374,23 +2402,27 @@ function vTasks(){
     </div>
     <div class="row">${isAdmin()?`<button class="btn ghost" id="task-auto" title="Régler les tâches automatiques">Réglages</button>`:""}<button class="btn b" id="task-new">${icon("plus",16)} Nouvelle tâche</button></div>
   </div>
-  <div class="kanban">
-    ${cols.map(([st,label])=>{
-      const items = visible.filter(tk=>(tk.status||"todo")===st).sort((a,b)=>(a.due||"9")<(b.due||"9")?-1:1);
+  ${tableauTaches(visible)}
+  <p class="muted" style="font-size:12px;margin-top:12px">${isMobile()?"Touchez une carte pour la modifier ou changer son statut.":"Glissez une carte d'une colonne à l'autre pour changer son statut, ou cliquez dessus pour la modifier."}</p>`;
+}
+/* Trois colonnes, communes à l'écran Tâches et à un projet */
+function tableauTaches(L){
+  return `<div class="kanban">
+    ${[["todo","À faire"],["doing","En cours"],["done","Terminé"]].map(([st,label])=>{
+      const items = L.filter(tk=>(tk.status||"todo")===st).sort((a,b)=>(a.due||"9")<(b.due||"9")?-1:1);
       return `<div class="kcol" data-col="${st}">
         <h4>${label} <span class="ct">${items.length}</span></h4>
         ${items.map(tk=>taskCard(tk)).join("")||`<div class="k-rien">${st==="todo"?"Rien à faire ici.":st==="doing"?"Rien en cours.":"Rien de terminé."}</div>`}
       </div>`;
     }).join("")}
-  </div>
-  <p class="muted" style="font-size:12px;margin-top:12px">${isMobile()?"Touchez une carte pour la modifier ou changer son statut.":"Glissez une carte d'une colonne à l'autre pour changer son statut, ou cliquez dessus pour la modifier."}</p>`;
+  </div>`;
 }
 function taskCard(tk){
   const late = tk.status!=="done" && tk.due && tk.due<today();
   const soon = tk.status!=="done" && tk.due && !late && tk.due<=new Date(Date.now()+2*86400000).toISOString().slice(0,10);
   return `<div class="kcard ${tk.priority||'low'}" draggable="true" data-task="${tk._id}">
     <div class="ti">${esc(tk.title)}</div>
-    ${TA.marque(tk)}
+    ${TA.marque(tk)}${PJ.marque(tk)}
     <div class="me">
       <span class="avatar sm ${teinte(userName(tk.assignee))}" title="${esc(userName(tk.assignee))}">${initials(userName(tk.assignee))}</span>
       ${tk.priority&&tk.priority!=="low"?`<span class="pill ${tk.priority}">${prioLabel(tk.priority)}</span>`:""}
@@ -2415,6 +2447,7 @@ function taskDialog(tk){
       <div><label>Priorité</label><select id="tk-prio"><option value="low" ${!tk||tk.priority==="low"?"selected":""}>Normal</option><option value="med" ${tk&&tk.priority==="med"?"selected":""}>Moyen</option><option value="high" ${tk&&tk.priority==="high"?"selected":""}>Urgent</option></select></div>
       <div><label>Échéance</label><input type="date" id="tk-due" value="${tk?tk.due||"":""}"></div>
       <div><label>Lien commande (facultatif)</label><input id="tk-link" value="${tk?esc(tk.linkOrder||""):""}" placeholder="Ex. CMD-0042"></div>
+      ${PJ.choix(tk)}
     </div>
     ${tk?`
     <label>Sous-tâches ${subs.length?`(${doneCount}/${subs.length})`:""}</label>
@@ -2424,19 +2457,23 @@ function taskDialog(tk){
     <label style="margin-top:14px">Commentaires</label>
     <div id="tk-comments" style="max-height:160px;overflow-y:auto">${comments.length?comments.map(c=>`<div style="padding:7px 0;border-bottom:1px solid var(--ds-border)"><div style="font-size:13px">${esc(c.text)}</div><div class="muted" style="font-size:12px">${esc(userName(c.by))} · ${timeAgo(c.at)}</div></div>`).join(""):`<p class="muted" style="font-size:12.5px">Aucun commentaire.</p>`}</div>
     <div class="row" style="margin-top:6px"><input id="tk-cnew" placeholder="Écrire un commentaire…" style="flex:1"><button class="btn ghost sm" id="tk-cadd">${icon('send',14)}</button></div>
+    ${HA.bloc(tk)}
     `:`<p class="muted" style="font-size:12px;margin-top:8px">Sous-tâches et commentaires seront disponibles après la création.</p>`}
     <div class="row" style="justify-content:space-between;margin-top:16px">
       ${tk&&TA.estAuto(tk)?(TA.peutIgnorer(tk)?`<button class="btn ghost sm" id="tk-ign">Ignorer</button>`:"<span></span>"):tk?`<button class="btn r sm" id="tk-del">Supprimer</button>`:"<span></span>"}
+      ${tk&&tk.status!=="done"?`<button class="btn ghost sm" id="tk-rap">${icon("clock",14)} Me le rappeler</button>`:""}
       <button class="btn" id="tk-save">${tk?"Enregistrer":"Créer la tâche"}</button>
     </div>`);
   el("tk-save").onclick=async ()=>{
     const title=el("tk-title").value.trim(); if(!title) return toast("Titre requis");
     const data={ title, desc:el("tk-desc").value.trim(), assignee:+el("tk-assignee").value, priority:el("tk-prio").value, due:el("tk-due").value||"", linkOrder:el("tk-link").value.trim() };
+    if(el("tk-pj")) data.projet=el("tk-pj").value;
     if(tk){ await wsUpdate("ws_tasks", tk._id, data); toast("Tâche mise à jour ✓"); }
     else { await wsAdd("ws_tasks", { id:uid(), ...data, status:"todo", subtasks:[], comments:[], creator:session.userId, created:nowISO() }); toast("Tâche créée ✓"); }
     closeModal();
   };
   if(tk){
+    if(el("tk-rap")) el("tk-rap").onclick=()=>RP.fenetre({ text:tk.title, ref:{ k:"tache", id:tk._id } });
     TA.brancherFiche(tk); if(el("tk-ign")) el("tk-ign").onclick=()=>TA.ignorer(tk);
     document.querySelectorAll("[data-tkst]").forEach(b=> b.onclick=async ()=>{ const st=b.dataset.tkst; if(st===(tk.status||"todo")) return; await wsUpdate("ws_tasks", tk._id, {status:st, ...(st==="done"?{doneAt:nowISO(), doneBy:session.userId}:{doneAt:null, doneBy:null})}); closeModal(); toast("Statut mis à jour ✓"); });
     if(el("tk-del")) el("tk-del").onclick=()=> confirmDialog("Supprimer cette tâche ?", async ()=>{ await wsDelete("ws_tasks", tk._id); closeModal(); toast("Tâche supprimée"); }, {danger:true, ok:"Supprimer"});
@@ -2445,7 +2482,7 @@ function taskDialog(tk){
     const addSub=async ()=>{ const v=(el("tk-subnew").value||"").trim(); if(!v) return; const arr=[...((wsTasks.find(t=>t._id===tk._id)||{}).subtasks||[]), {text:v, done:false}]; await saveSubs(arr); };
     if(el("tk-subadd")) el("tk-subadd").onclick=addSub;
     if(el("tk-subnew")) el("tk-subnew").onkeydown=e=>{ if(e.key==="Enter"){ e.preventDefault(); addSub(); } };
-    document.querySelectorAll("[data-sub]").forEach(cb=> cb.onchange=async ()=>{ const arr=[...((wsTasks.find(t=>t._id===tk._id)||{}).subtasks||[])]; arr[+cb.dataset.sub].done=cb.checked; await saveSubs(arr); });
+    document.querySelectorAll("[data-sub]").forEach(cb=> cb.onchange=async ()=>{ const arr=((wsTasks.find(t=>t._id===tk._id)||{}).subtasks||[]).map((x,i)=>i===+cb.dataset.sub?{...x, done:cb.checked}:x); await saveSubs(arr); });
     document.querySelectorAll("[data-subdel]").forEach(b=> b.onclick=async ()=>{ const arr=[...((wsTasks.find(t=>t._id===tk._id)||{}).subtasks||[])]; arr.splice(+b.dataset.subdel,1); await saveSubs(arr); });
     // commentaires
     const addC=async ()=>{ const v=(el("tk-cnew").value||"").trim(); if(!v) return; const arr=[...((wsTasks.find(t=>t._id===tk._id)||{}).comments||[]), {by:session.userId, text:v, at:nowISO()}]; await wsUpdate("ws_tasks", tk._id, {comments:arr}); taskDialog(wsTasks.find(t=>t._id===tk._id)); };
@@ -2541,7 +2578,7 @@ function bindApprovals(){
 
 /* ============ ANNONCES ============ */
 function vAnnouncements(){
-  const list=wsAnnouncements.filter(a=>!["meeting","wiki","crm","delivery","decision"].includes(a.type)).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1));
+  const list=wsAnnouncements.filter(estAnnonce).sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0)||(b.created<a.created?-1:1));
   return `
   ${isAdmin()?`<div class="row" style="justify-content:flex-end;margin-bottom:14px"><button class="btn b" id="ann-new">+ Nouvelle annonce</button></div>`:""}
   ${list.length? list.map(a=>`<div class="panel" >
@@ -2870,6 +2907,8 @@ function calEvents(){
     let guard=0;
     while(d<=end && guard<60){ add(d.toISOString().slice(0,10),"leave",userName(l.user)+" — "+(wsPeut("rh")||concerne(l.user)?l.type:"Absent")); d.setDate(d.getDate()+1); guard++; }
   });
+  RP.duCalendrier().forEach(r=> add(r.date,"rappel",r.label));
+  PJ.tous().filter(p=>p.status==="actif" && p.due).forEach(p=> add(p.due,"projet","Fin du projet « "+p.title+" »"));
   wsAnnouncements.filter(a=>a.type==="meeting").forEach(a=> add(a.created,"meet",a.title||"Réunion"));
   return ev;
 }
@@ -2905,7 +2944,7 @@ function vCalendar(){
         </div>`;
       }).join("")}
     </div>
-    <div class="cal-leg"><span class="task">Tâche</span><span class="leave">Congé</span><span class="meet">Réunion</span></div>
+    <div class="cal-leg"><span class="task">Tâche</span><span class="leave">Congé</span><span class="meet">Réunion</span><span class="projet">Fin de projet</span><span class="rappel">Rappel (vous seul)</span></div>
   </div>
   ${(()=>{ const cle=`${calMonth.y}-${String(calMonth.m+1).padStart(2,"0")}`, J=Object.keys(ev).filter(k=>k.startsWith(cle) && (k>=todayStr || !todayStr.startsWith(cle))).sort(); return `<div class="panel cal-liste"><h3>${todayStr.startsWith(cle)?"À venir":"Ce mois-là"}</h3>${J.length?J.map(k=>`<div class="ln"><time>${dateCourte(k)}</time><div class="ln-t">${ev[k].map(it=>`<span class="cal-l ${it.type}">${esc(it.label)}</span>`).join("")}</div></div>`).join(""):`<p class="empty">Rien de prévu.</p>`}</div>`; })()}`;
 }
@@ -2931,7 +2970,7 @@ function vPerformance(){
   }).sort((a,b)=>b.score-a.score);
   const totalDone=wsTasks.filter(tk=>tk.status==="done").length;
   const totalActive=wsTasks.filter(tk=>tk.status!=="done").length;
-  const totalMsgs=wsMessages.filter(m=>!m.recalled).length;
+  const totalMsgs=wsMessages.filter(m=>!m.recalled && m.type!=="rappel" && m.type!=="signature").length;
   return `
   <div class="grid g4" style="margin-bottom:16px">
     <div class="stat v"><div class="v">${totalDone}</div><div class="l">Tâches terminées</div></div>

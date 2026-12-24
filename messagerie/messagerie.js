@@ -91,7 +91,7 @@ const MG = (function(){
   }
   function suivi(cle){                                                               // un dossier ne compte que si je m'y suis exprimé, si l'on m'y cite, ou si j'y ai une tâche
     if(!refDe(cle)) return true;
-    return fil(cle).some(m => m.from===session.userId || citeMoi(m)) || wsTasks.some(t => t.msgCle===cle && t.assignee===session.userId);
+    return fil(cle).some(m => m.from===session.userId || citeMoi(m)) || wsTasks.some(t => (t.msgCle===cle || (t.projet && cle==="chan:obj:prj:"+t.projet)) && t.assignee===session.userId);
   }
   const citeMoi = m => m.from!==session.userId && (m.mentions||[]).includes(session.userId);
   function nonLus(cle){ if(!suivi(cle)) return []; const t=dernierLu(cle); return fil(cle).filter(m => m.from!==session.userId && !m.recalled && ms(m.created)>t); }
@@ -114,9 +114,10 @@ const MG = (function(){
     (s.orders||[]).forEach(o => { if(o.num) _g.num.set(String(o.num).toUpperCase(), o); });
     _go=gestionState; return _g;
   }
-  const objet = r => r && (G()[r.k]||new Map()).get(String(r.id)) || null;
+  const projet = id => { const p=PJ.parId(id); return p ? { id:p._id, name:p.title, p } : null; };                   // les projets vivent dans le Workspace, pas dans Gestion
+  const objet = r => r && (r.k==="prj" ? projet(r.id) : (G()[r.k]||new Map()).get(String(r.id))) || null;
   const nomObjet = r => { const o=objet(r); return o ? (r.k==="cmd" ? o.num : o.name) : (r.n || "Dossier"); };
-  const ICO = { cmd:"box", cli:"store", pro:"receipt" }, GENRE = { cmd:"Commande", cli:"Client", pro:"Produit" };
+  const ICO = { cmd:"box", cli:"store", pro:"receipt", prj:"target" }, GENRE = { cmd:"Commande", cli:"Client", pro:"Produit", prj:"Projet" };
   const voitMontants = () => wsPeut("creances") || wsPeut("finance");
   const clientDe = o => { const c=G().cli.get(String(o.clientId)); return c ? c.name : "Client"; };
   const somme = q => Object.values(q).reduce((a,b) => a+b, 0);
@@ -175,6 +176,7 @@ const MG = (function(){
       return `<button class="mg-carte" data-a="aller" data-cle="chan:obj:cmd:${esc(o.id)}"><span class="mg-carte-ic">${ic("box",17)}</span><span class="mg-carte-t"><b>${esc(o.num)}</b> ${esc(clientDe(o))}<i>${l2}</i></span>${l1}</button>`;
     }
     if(r.k==="cli"){ const n=ouvertesDe(o.id), du=voitMontants() ? n.reduce((a,x) => a+DistriviaCalcul.orderDue(x), 0) : null; l1=n.length ? pl(n.length,"commande")+" en cours" : "Aucune commande en cours"; if(du) l1+=" · doit "+F(du); }
+    else if(r.k==="prj"){ const b=PJ.bilan(o.p); l1=b.n ? b.fait+" sur "+pl(b.n,"tâche") : "Aucune tâche"; l2=puce(PJ.ETATS[o.p.status], o.p.status==="termine" ? "bien" : "cours"); }
     else { const s=+o.stock||0, bas=s<=(+o.alert||0); l1=s+" en stock"; l2=puce(s<=0 ? "Épuisé" : bas ? "Stock bas" : "Disponible", s<=0 ? "mal" : bas ? "attente" : "bien"); }
     return `<button class="mg-carte" data-a="aller" data-cle="chan:obj:${r.k}:${esc(o.id)}"><span class="mg-carte-ic">${ic(ICO[r.k],17)}</span><span class="mg-carte-t"><b>${esc(o.name)}</b><i>${l1}</i></span>${l2}</button>`;
   }
@@ -483,12 +485,15 @@ const MG = (function(){
       const L=ouvertesDe(o.id), du=voitMontants() ? L.reduce((a,x) => a+DistriviaCalcul.orderDue(x), 0) : null;
       h=`<div class="mg-f-h"><b>${esc(o.name)}</b></div>${o.zone?ligne("Zone", esc(o.zone)):""}${o.local?ligne("Téléphone", `<a href="tel:${esc((o.dial||"")+o.local)}">${esc((o.dial||"")+" "+o.local)}</a>`):""}${du!==null?ligne("Reste à payer", F(du)):""}
         <div class="mg-f-s">Commandes en cours</div>${L.slice(-8).reverse().map(x => { const y=resume(x, null); return `<button class="mg-l" data-a="aller" data-cle="chan:obj:cmd:${esc(x.id)}"><span>${esc(x.num)}</span>${puce(y.nom, y.ton)}</button>`; }).join("") || `<p class="mg-rien">Aucune.</p>`}`;
+    } else if(r.k==="prj"){
+      const b=PJ.bilan(o.p);
+      h=`<div class="mg-f-h"><b>${esc(o.name)}</b>${puce(PJ.ETATS[o.p.status], o.p.status==="termine" ? "bien" : "cours")}</div>${ligne("Responsable", esc(userName(o.p.lead)))}${ligne("Avancement", b.pct+" %")}${ligne("Tâches faites", b.fait+" / "+b.n)}${b.tard?ligne("En retard", b.tard):""}${o.p.due?ligne("Fin prévue", frDate(o.p.due)):""}<button class="mg-lien" data-a="projet" data-id="${esc(o.id)}">Ouvrir le projet</button>`;
     } else {
       const L=((gestionState||{}).orders||[]).filter(x => x.status!=="cancelled" && !x.delivered && (DistriviaCalcul.remainingQty(x)[o.id]||0)>0), dem=L.reduce((a,x) => a+DistriviaCalcul.remainingQty(x)[o.id], 0);
       h=`<div class="mg-f-h"><b>${esc(o.name)}</b></div>${ligne("En stock", +o.stock||0)}${ligne("À livrer", dem)}${ligne("Libre", (+o.stock||0)-dem)}${o.family?ligne("Famille", esc(o.family)):""}
         <div class="mg-f-s">Commandes qui l'attendent</div>${L.slice(0,8).map(x => `<button class="mg-l" data-a="aller" data-cle="chan:obj:cmd:${esc(x.id)}"><span>${esc(x.num)} · ${esc(clientDe(x))}</span><b>× ${DistriviaCalcul.remainingQty(x)[o.id]}</b></button>`).join("") || `<p class="mg-rien">Aucune.</p>`}`;
     }
-    const ta=wsTasks.filter(t => t.msgCle===cle || (r.k==="cmd" && t.linkOrder && t.linkOrder===o.num)), pj=fil(cle).filter(m => m.attachment && !m.recalled);
+    const ta=wsTasks.filter(t => t.msgCle===cle || (r.k==="prj" && t.projet===r.id) || (r.k==="cmd" && t.linkOrder && t.linkOrder===o.num)), pj=fil(cle).filter(m => m.attachment && !m.recalled);
     if(ta.length && T===null) h+=`<div class="mg-f-s">Tâches</div>${ta.map(ligneTache).join("")}`;
     if(pj.length && T===null) h+=`<div class="mg-f-s">Fichiers</div><div class="mg-pjs">${pj.slice(-6).reverse().map(m => m.attachment.type==="image" ? `<button data-a="photo" data-id="${esc(idDe(m))}" aria-label="Agrandir la photo"><img src="${esc(m.attachment.data)}" alt=""></button>` : `<button data-a="voir-msg" data-id="${esc(idDe(m))}" title="${esc(m.attachment.name||"")}">${ic(m.attachment.type==="audio"?"mic":"fichier",16)}</button>`).join("")}</div>`;
     f.innerHTML=(T!==null?`<div class="mg-f-passe">${ic("histoire",13)} État à cette date</div>`:"")+h;
@@ -633,6 +638,7 @@ const MG = (function(){
     (g.orders||[]).forEach(o => { const p=Math.min(note(o.num||""), note(clientDe(o))+1); if(p<9) L.push({ k:"cmd", id:o.id, n:o.num, d:clientDe(o)+" · "+resume(o, null).nom, p:p+(o.delivered||o.status==="cancelled"?1.5:0), t:ms(o.date) }); });
     (g.clients||[]).forEach(c => { const p=note(c.name||""); if(p<9) L.push({ k:"cli", id:c.id, n:c.name, d:"Client"+(c.zone?" · "+c.zone:""), p:p+.4, t:0 }); });
     (g.products||[]).forEach(c => { const p=note(c.name||""); if(p<9) L.push({ k:"pro", id:c.id, n:c.name, d:"Produit · "+(+c.stock||0)+" en stock", p:p+.6, t:0 }); });
+    PJ.tous().forEach(c => { const p=note(c.title||""); if(p<9) L.push({ k:"prj", id:c._id, n:c.title, d:"Projet · "+PJ.ETATS[c.status].toLowerCase(), p:p+.5, t:0 }); });
     return L.sort((a,b) => a.p-b.p || b.t-a.t).slice(0, n);
   }
   let _sug=null;
@@ -742,6 +748,7 @@ const MG = (function(){
       repondre:() => repondre(id), "en-tache":() => m && (tacheDe(m) ? toast("Ce message a déjà sa tâche") : fenetreTache(m)), menu:() => menuMessage(b, id), "reac-menu":() => menu(b, `<div class="mg-menu-r">${reacs(id)}</div>`, x => reagir(id, x.v.slice(2))), reagir:() => reagir(id, d.k), vote:() => voter(id, +d.i),
       photo:() => photo(id), son:() => jouer(id), "son-pos":() => { const r=b.getBoundingClientRect(); jouer(id, Math.max(0, Math.min(.99, (ev.clientX-r.left)/r.width))); }, "son-vit":() => { son.v=son.v===1?1.5:son.v===1.5?2:1; if(son.a) son.a.playbackRate=son.v; peindreSon(); if(!son.a) b.textContent=String(son.v).replace(".",",")+"×"; },
       "voir-msg":() => voirMessage(id), "plus-anciens":anciens, descendre:() => { e.bas=true; e.neufs=0; rendreCorps(true); }, rejouer, present, fiche:() => { e.ficheOuverte=!e.ficheOuverte; rendreFiche(); rendreTete(); }, "rattrape-non":() => { e.ouvert.ferme=true; rendreRattrapage(); }, renvoyer:() => renvoyer(id),
+      "projet":() => PJ.ouvrir(id),
       "tache-fin":() => { const t=wsTasks.find(t => (t._id||t.id)===id); if(!t || !peutFinir(t)) return; wsUpdate("ws_tasks", t._id||t.id, t.status==="done" ? { status:"todo", doneAt:null, doneBy:null } : { status:"done", doneAt:nowISO(), doneBy:session.userId }).catch(() => toast("Modification refusée")); },
       "prevu-la":() => maj1(m, { prevu:false, created:nowISO() }).catch(() => toast("Envoi refusé")), "prevu-non":() => maj1(m, { annule:true, recalled:true, text:"", attachment:null }).then(() => toast("Envoi annulé"), () => toast("Annulation refusée")),
       onglet:() => { e.moi=d.v; tout(); }, "vu-fait":() => reagir(id, "check"), "repondre-a":() => { voirMessage(id); setTimeout(() => repondre(id), 60); },
@@ -774,7 +781,7 @@ const MG = (function(){
   ["online","offline"].forEach(n => window.addEventListener(n, () => { if(!session) return; if(n==="online") Object.values(etat().file).filter(m => m.echec).forEach(m => renvoyer(m.id)); if(view==="messages") rendreReseau(); }));
   document.addEventListener("keydown", ev => { if(ev.key==="Escape" && session && view==="messages" && E.T!=null && !el("modal").innerHTML) present(); });
 
-  return { vue, brancher, maj, recevoir, reprendre, aller, retour, voirMessage, totalNonLus, rendreCorps, fenetreSondage, titreMobile, cleDm, lireDemande, lireDate, html, commandeA, resume, faits, aFaire, jattends, mentionsDe, plein:() => !!session && view==="messages" && isMobile() && etat().ecran==="fil" };
+  return { vue, brancher, maj, recevoir, reprendre, aller, retour, voirMessage, totalNonLus, rendreCorps, fenetreSondage, titreMobile, cleDm, lireDemande, lireDate, sansDate, sansAccent, html, commandeA, resume, faits, aFaire, jattends, mentionsDe, plein:() => !!session && view==="messages" && isMobile() && etat().ecran==="fil" };
 })();
 window.MG = MG;
 /* Noms attendus par le reste de l'application */
