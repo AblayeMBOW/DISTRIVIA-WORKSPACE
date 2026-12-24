@@ -303,7 +303,8 @@
   body.dark .panel,body.dark .stat,body.dark .kcard,body.dark .meet-card,body.dark .cal-cell,body.dark .cmdk,body.dark .modal,body.dark .react-pop,body.dark .status-menu{background:#161B22;border-color:#28303B;color:#E7E9EC;}
   body.dark .topbar{background:#161B22;border-color:#28303B;}
   body.dark .topbar h2{color:#E7E9EC;}
-  body.dark input,body.dark select,body.dark textarea{background:#11161C;border-color:#384250;color:#E7E9EC;}
+  /* « :not » pour passer devant le fond blanc de la règle générale : sans lui, les champs restaient blancs avec un texte presque blanc */
+  body.dark input:not([type=checkbox]):where(:not([type=radio])),body.dark select,body.dark textarea{background:#11161C;border-color:#384250;color:#E7E9EC;}
   body.dark .chat-shell,body.dark .chat-main{background:#161B22;}
   body.dark .chat-body{background:#11161C;}
   body.dark .msg .bubble{background:#28303B;border-color:#384250;color:#E7E9EC;}
@@ -876,12 +877,14 @@ td.num,th.num{white-space:nowrap;}
 
 /*DS-END*/</style>
 <link rel="stylesheet" href="messagerie/messagerie.css">
+<link rel="stylesheet" href="taches/automatiques.css">
 </head>
 <body>
 <div id="root"></div>
 <div id="modal"></div>
 <div id="toast"></div>
 <script src="messagerie/messagerie.js"></script>
+<script src="taches/automatiques.js"></script>
 <script>
 
 /* ===== Garde universelle anti double-clic (anti-doublon) =====
@@ -1174,7 +1177,9 @@ function majDroits(){
   const avant=JSON.stringify([session.role, session.droits]), gu=userById(session.userId);
   session.role = session.fiche.role==="admin" ? "admin" : (gu && gu.role!=="admin" ? gu.role : "staff");
   session.droits = droitsFiche(session.fiche, gu);
-  return JSON.stringify([session.role, session.droits])!==avant;
+  const change = JSON.stringify([session.role, session.droits])!==avant;
+  if(change) TA.refiltrer();                                // une tâche de paiement suit le droit de voir les créances
+  return change;
 }
 /* droits retirés ou ajoutés par l'administrateur : appliqués tout de suite, sans reconnexion */
 let _wsStaffStop = null;
@@ -1213,6 +1218,7 @@ function userById(id){ return users.find(u=>u.id===id); }
 /* P1-3 : suivre Gestion en direct — un seul petit document surveillé (erp/meta) ; à chaque nouvelle révision,
    rechargement (au plus toutes les 3 s) puis rafraîchissement des écrans qui lisent Gestion. */
 let _gWatch=null, _gTimer=null, _gRev=null;
+let gestionRev=null;                                          // révision de la base Gestion gardée en mémoire (tâches automatiques)
 const GESTION_VIEWS=["home","notifications","deliveries","expenses","crm","dashboard","objectives"];
 function watchGestion(){
   if(_gWatch || !FB_OK || typeof fdb==="undefined") return;
@@ -1222,7 +1228,7 @@ function watchGestion(){
       if(_gRev===null){ _gRev=rev; return; }
       if(rev===_gRev) return; _gRev=rev;
       clearTimeout(_gTimer);
-      _gTimer=setTimeout(()=>{ loadGestion().then(()=>{ if(GESTION_VIEWS.includes(view)) renderMain(); else if(view==="messages") MG.maj(); updateBadges&&updateBadges(); }); }, 3000);
+      _gTimer=setTimeout(()=>{ loadGestion().then(()=>{ if(GESTION_VIEWS.includes(view)) renderMain(); else if(view==="messages") MG.maj(); else if(view==="tasks" && !el("modal").innerHTML) renderMain(); updateBadges&&updateBadges(); TA.signaler(); }); }, 3000);
     }, err=>{ console.warn("suivi Gestion :", err && err.code); _gWatch=null; });
   }catch(e){ console.warn("suivi Gestion :", e && e.message); }
 }
@@ -1239,7 +1245,7 @@ async function loadGestion(){
       const sh = await fdb.collection("erp_shards").get();
       sh.docs.forEach(d=>{ const sec=d.id.slice(0,d.id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ st[sec]=st[sec].concat(JSON.parse(d.data().items||"[]")); }catch(e){} });
       SECTIONS.forEach(sec=>st[sec].sort((a,b)=>(typeof a.id==="number"&&typeof b.id==="number")?a.id-b.id:String(a.id).localeCompare(String(b.id))));
-      users = st.users||[]; const chg = majDroits(); gestionState = filtrerGestion(st); if(chg) setTimeout(()=>{ if(session) render(); }, 0);
+      users = st.users||[]; const chg = majDroits(); gestionState = filtrerGestion(st); gestionRev = meta.data().rev; if(chg) setTimeout(()=>{ if(session) render(); }, 0);
     }catch(e){ console.warn("erp:", e); }
     return;
   }
@@ -1298,10 +1304,10 @@ function attachListeners(){
     else if(view==="email") renderMain();
     updateBadges();
   });
-  listenWs("ws_tasks", rows=>{ wsTasks=rows; if(view==="tasks"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); else if(view==="messages") MG.maj(); updateBadges(); });
+  listenWs("ws_tasks", rows=>{ wsTasks=TA.recevoir(rows); if(view==="tasks"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); else if(view==="messages") MG.maj(); updateBadges(); });
   listenWs("ws_approvals", rows=>{ wsApprovals=rows; if(view==="approvals"||view==="home"||view==="feed") renderMain(); updateBadges(); });
-  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions"].includes(view)) renderMain(); updateBadges(); });
-  listenWs("ws_leave", rows=>{ wsLeave=rows; if(view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
+  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; TA.signaler("annonces"); if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions"].includes(view)) renderMain(); updateBadges(); });
+  listenWs("ws_leave", rows=>{ wsLeave=rows; TA.signaler("conges"); if(view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
   listenWs("ws_objectives", rows=>{ wsObjectives=rows; if(view==="objectives"||view==="home"||view==="feed") renderMain(); });
   listenWs("ws_attendance", rows=>{ wsAttendance=rows; if(view==="attendance"||view==="home"||view==="team") renderMain(); });
   listenWs("ws_expenses", rows=>{ wsExpenses=rows; if(view==="expenses"||view==="home"||view==="feed") renderMain(); updateBadges(); });
@@ -1312,7 +1318,7 @@ function attachListeners(){
   let firstThreads=true;
   listenWs("portal_threads", rows=>{
     const prevUnread = webThreads.reduce((a,t)=>a+(t.unreadForAdmin?1:0),0);
-    webThreads=rows;
+    webThreads=rows; TA.signaler("fils");
     const newUnread = webThreads.reduce((a,t)=>a+(t.unreadForAdmin?1:0),0);
     if(!firstThreads && newUnread>prevUnread){ notifySound(); pushNotif("Nouveau message client", "Une réclamation/message client est arrivé."); }
     firstThreads=false;
@@ -1385,7 +1391,7 @@ function logout(){
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
   session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
-  listenersAttached=false; clearInterval(presenceTimer); render();
+  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); render();
 }
 window.logout=logout;
 async function afterLogin(){
@@ -1879,8 +1885,10 @@ function buildActivityFeed(){
   const ev = [];
   const push = (at, cat, ic, color, html) => { if(at) ev.push({at, cat, ic, color, html}); };
   wsTasks.forEach(tk=>{
-    push(tk.created, "tasks", "task", "var(--bleu)", `<b>${esc(userName(tk.creator))}</b> a créé la tâche « ${esc(tk.title)} »${tk.assignee?` pour <b>${esc(userName(tk.assignee))}</b>`:""}`);
-    if(tk.doneAt) push(tk.doneAt, "tasks", "check", "var(--vert)", `<b>${esc(userName(tk.doneBy||tk.assignee))}</b> a terminé la tâche « ${esc(tk.title)} » ✓`);
+    if(TA.estAuto(tk)) push(tk.created, "tasks", "task", "var(--bleu)", `Tâche automatique « ${esc(tk.title)} »${tk.assignee?` pour <b>${esc(userName(tk.assignee))}</b>`:""}`);
+    else push(tk.created, "tasks", "task", "var(--bleu)", `<b>${esc(userName(tk.creator))}</b> a créé la tâche « ${esc(tk.title)} »${tk.assignee?` pour <b>${esc(userName(tk.assignee))}</b>`:""}`);
+    if(tk.doneAt && TA.estAuto(tk) && !tk.doneBy) push(tk.doneAt, "tasks", "check", "var(--vert)", `« ${esc(tk.title)} » : réglé, tâche fermée automatiquement ✓`);
+    else if(tk.doneAt) push(tk.doneAt, "tasks", "check", "var(--vert)", `<b>${esc(userName(tk.doneBy||tk.assignee))}</b> a terminé la tâche « ${esc(tk.title)} » ✓`);
   });
   wsApprovals.forEach(a=>{
     push(a.created, "validations", "approve", "var(--jaune,#C9962B)", `<b>${esc(userName(a.requester))}</b> a soumis une demande : « ${esc(a.title)} »${a.amount&&concerne(a.requester,a.approver)?` (${(+a.amount).toLocaleString("fr-FR")} F)`:""}`);
@@ -2315,17 +2323,18 @@ function bindMeeting(){
 
 
 /* ============ TÂCHES (Kanban) ============ */
-let taskFilter = "all"; // all | mine
+let taskFilter = "all"; // all | mine | auto
 function vTasks(){
   const cols=[["todo","À faire"],["doing","En cours"],["done","Terminé"]];
-  const visible = wsTasks.filter(tk=> taskFilter==="all" ? true : tk.assignee===session.userId);
+  const visible = wsTasks.filter(tk=> taskFilter==="all" ? true : taskFilter==="auto" ? TA.estAuto(tk) : tk.assignee===session.userId);
   return `
   <div class="row" style="justify-content:space-between;margin-bottom:14px">
     <div class="row">
       <button class="btn sm ${taskFilter==='all'?'':'ghost'}" data-tf="all">Toutes (${wsTasks.length})</button>
       <button class="btn sm ${taskFilter==='mine'?'':'ghost'}" data-tf="mine">Les miennes (${wsTasks.filter(tk=>tk.assignee===session.userId).length})</button>
+      <button class="btn sm ${taskFilter==='auto'?'':'ghost'}" data-tf="auto">Automatiques (${wsTasks.filter(TA.estAuto).length})</button>
     </div>
-    <button class="btn b" id="task-new">+ Nouvelle tâche</button>
+    <div class="row">${isAdmin()?`<button class="btn ghost" id="task-auto" title="Régler les tâches automatiques">Réglages</button>`:""}<button class="btn b" id="task-new">+ Nouvelle tâche</button></div>
   </div>
   <div class="kanban">
     ${cols.map(([st,label])=>{
@@ -2336,13 +2345,14 @@ function vTasks(){
       </div>`;
     }).join("")}
   </div>
-  <p class="muted" style="font-size:12px;margin-top:12px">Glissez-déposez une carte d'une colonne à l'autre pour changer son statut. Cliquez une carte pour la modifier.</p>`;
+  <p class="muted" style="font-size:12px;margin-top:12px">Glissez-déposez une carte d'une colonne à l'autre pour changer son statut. Cliquez une carte pour la modifier ou changer son statut.</p>`;
 }
 function taskCard(tk){
   const late = tk.status!=="done" && tk.due && tk.due<today();
   const soon = tk.status!=="done" && tk.due && !late && tk.due<=new Date(Date.now()+2*86400000).toISOString().slice(0,10);
   return `<div class="kcard ${tk.priority||'low'}" draggable="true" data-task="${tk._id}">
     <div class="ti">${esc(tk.title)}</div>
+    ${TA.marque(tk)}
     <div class="me">
       <span class="avatar sm" title="${esc(userName(tk.assignee))}">${initials(userName(tk.assignee))}</span>
       <span class="pill ${tk.priority||'low'}">${prioLabel(tk.priority)}</span>
@@ -2359,6 +2369,7 @@ function taskDialog(tk){
   const comments = (tk&&tk.comments)||[];
   const doneCount = subs.filter(s=>s.done).length;
   openModal(`<div class="row" style="justify-content:space-between"><h3>${tk?"Modifier la tâche":"Nouvelle tâche"}</h3><button class="x" onclick="closeModal()">×</button></div>
+    ${tk?TA.bandeau(tk)+`<div class="ta-etat" role="group" aria-label="Statut">${[["todo","À faire"],["doing","En cours"],["done","Terminé"]].map(([k,n])=>`<button type="button" data-tkst="${k}" aria-pressed="${(tk.status||"todo")===k}">${n}</button>`).join("")}</div>`:""}
     <label>Titre</label><input id="tk-title" value="${tk?esc(tk.title):""}" placeholder="Ex. Préparer la livraison CMD-0042">
     <label>Description (facultatif)</label><textarea id="tk-desc" placeholder="Détails…">${tk?esc(tk.desc||""):""}</textarea>
     <div class="grid g2">
@@ -2377,7 +2388,7 @@ function taskDialog(tk){
     <div class="row" style="margin-top:6px"><input id="tk-cnew" placeholder="Écrire un commentaire…" style="flex:1"><button class="btn ghost sm" id="tk-cadd">${icon('send',14)}</button></div>
     `:`<p class="muted" style="font-size:12px;margin-top:8px">Sous-tâches et commentaires seront disponibles après la création.</p>`}
     <div class="row" style="justify-content:space-between;margin-top:16px">
-      ${tk?`<button class="btn r sm" id="tk-del">Supprimer</button>`:"<span></span>"}
+      ${tk&&TA.estAuto(tk)?(TA.peutIgnorer(tk)?`<button class="btn ghost sm" id="tk-ign">Ignorer</button>`:"<span></span>"):tk?`<button class="btn r sm" id="tk-del">Supprimer</button>`:"<span></span>"}
       <button class="btn" id="tk-save">${tk?"Enregistrer":"Créer la tâche"}</button>
     </div>`);
   el("tk-save").onclick=async ()=>{
@@ -2388,7 +2399,9 @@ function taskDialog(tk){
     closeModal();
   };
   if(tk){
-    el("tk-del").onclick=()=> confirmDialog("Supprimer cette tâche ?", async ()=>{ await wsDelete("ws_tasks", tk._id); closeModal(); toast("Tâche supprimée"); }, {danger:true, ok:"Supprimer"});
+    TA.brancherFiche(tk); if(el("tk-ign")) el("tk-ign").onclick=()=>TA.ignorer(tk);
+    document.querySelectorAll("[data-tkst]").forEach(b=> b.onclick=async ()=>{ const st=b.dataset.tkst; if(st===(tk.status||"todo")) return; await wsUpdate("ws_tasks", tk._id, {status:st, ...(st==="done"?{doneAt:nowISO(), doneBy:session.userId}:{doneAt:null, doneBy:null})}); closeModal(); toast("Statut mis à jour ✓"); });
+    if(el("tk-del")) el("tk-del").onclick=()=> confirmDialog("Supprimer cette tâche ?", async ()=>{ await wsDelete("ws_tasks", tk._id); closeModal(); toast("Tâche supprimée"); }, {danger:true, ok:"Supprimer"});
     // sous-tâches
     const saveSubs=async (arr)=>{ await wsUpdate("ws_tasks", tk._id, {subtasks:arr}); taskDialog(wsTasks.find(t=>t._id===tk._id)); };
     const addSub=async ()=>{ const v=(el("tk-subnew").value||"").trim(); if(!v) return; const arr=[...((wsTasks.find(t=>t._id===tk._id)||{}).subtasks||[]), {text:v, done:false}]; await saveSubs(arr); };
@@ -2405,6 +2418,7 @@ function taskDialog(tk){
 function bindTasks(){
   document.querySelectorAll("[data-tf]").forEach(b=> b.onclick=()=>{ taskFilter=b.dataset.tf; renderMain(); });
   const nw=el("task-new"); if(nw) nw.onclick=()=>taskDialog(null);
+  const au=el("task-auto"); if(au) au.onclick=()=>TA.fenetreReglages();
   document.querySelectorAll("[data-task]").forEach(card=>{
     card.onclick=(e)=>{ if(card._dragging) return; const tk=wsTasks.find(t=>t._id===card.dataset.task); if(tk) taskDialog(tk); };
     card.addEventListener("dragstart",e=>{ card._dragging=true; card.classList.add("dragging"); e.dataTransfer.setData("text/plain", card.dataset.task); });
@@ -2877,9 +2891,10 @@ function bindCalendar(){
 
 /* ============ PERFORMANCE / CLASSEMENT ============ */
 function vPerformance(){
+  const faitePar=(tk,u)=>tk.status==="done" && (tk.doneBy===u.id || (tk.assignee===u.id && !(TA.estAuto(tk) && !tk.doneBy)));   // fermée automatiquement : aucun point
   const stats=users.filter(u=>u.active!==false).map(u=>{
-    const done=wsTasks.filter(tk=>tk.status==="done" && (tk.doneBy===u.id||tk.assignee===u.id)).length;
-    const onTime=wsTasks.filter(tk=>tk.status==="done" && (tk.doneBy===u.id||tk.assignee===u.id) && (!tk.due || (tk.doneAt&&tk.doneAt.slice(0,10)<=tk.due))).length;
+    const done=wsTasks.filter(tk=>faitePar(tk,u)).length;
+    const onTime=wsTasks.filter(tk=>faitePar(tk,u) && (!tk.due || (tk.doneAt&&tk.doneAt.slice(0,10)<=tk.due))).length;
     const active=wsTasks.filter(tk=>tk.assignee===u.id && tk.status!=="done").length;
     const msgs=wsMessages.filter(m=>m.from===u.id && (m.type==="chan"||m.type==="dm") && !m.recalled).length;
     const decisions=wsApprovals.filter(a=>a.decidedBy===u.id).length;
