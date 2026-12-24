@@ -2,11 +2,11 @@
    Cache propre à cette application (les 3 apps partagent le même domaine github.io).
    Réseau d'abord : chaque déploiement est servi immédiatement ; le cache ne sert qu'hors connexion.
    Pour forcer une mise à jour sur tous les appareils : changer VERSION. */
-const VERSION = "2026-12-23-2";
+const VERSION = "2026-12-24-1";
 const PREFIX = "distrivia-workspace-";
 const CACHE = PREFIX + VERSION;
 const LEGACY = ["distrivia-ws-v1", "distrivia-ws-v2"];   // ancien cache partagé entre les 3 apps
-const SHELL = ["./", "index.html", "manifest.json"];
+const SHELL = ["./", "index.html", "manifest.json", "messagerie/messagerie.js", "messagerie/messagerie.css"];
 
 self.addEventListener("install", e => {
   self.skipWaiting();
