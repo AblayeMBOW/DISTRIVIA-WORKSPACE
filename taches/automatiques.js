@@ -27,7 +27,7 @@ const TA = (function(){
   /* Mots d'une réclamation, sans accents. Volontairement larges : une tâche de trop vaut mieux qu'un client oublié. */
   const RX_LITIGE = /\b(reclam\w*|litiges?|plaintes?|plaindre|casses?|cassees?|abimee?s?|endommagee?s?|defectueu\w+|perimee?s?|manqu(e|ent|ait|ant|ants|antes?)|incomplete?s?|erreurs?|trompee?s?|mauvaise?s?|rembours\w*|pas (encore )?(recue?s?|livree?s?|conformes?)|jamais (recue?s?|livree?s?)|non conformes?|problemes?|arnaque\w*|scandaleu\w+|inadmissible|decue?s?|mecontente?s?|complain\w*|claim|broken|damaged|missing|wrong|refund\w*|defective|expired|not (yet )?received)\b|投诉|损坏|破损|缺少|错误|退款|没收到/;   // le Portail est en français, anglais et chinois
 
-  let brut = [], connues = null, enCours = false, minuteur = null, pause = 0;
+  let brut = [], connues = null, enCours = false, minuteur = null, pause = 0, perimes = 0;
   const recu = {};                                                     // premières lectures arrivées : tâches, annonces, congés, messages clients
   const idDe = t => t._id || t.id;
   const estAuto = t => !!(t && t.auto && t.auto.regle && REGLES[t.auto.regle]);
@@ -70,7 +70,7 @@ const TA = (function(){
     signaler("taches"); return L;
   }
   function refiltrer(){ if(brut.length) wsTasks = brut.filter(visible); }
-  function oublier(){ brut = []; connues = null; clearTimeout(minuteur); minuteur = null; pause = 0; gestionRev = null; Object.keys(recu).forEach(k => delete recu[k]); }
+  function oublier(){ brut = []; connues = null; clearTimeout(minuteur); minuteur = null; pause = 0; perimes = 0; gestionRev = null; Object.keys(recu).forEach(k => delete recu[k]); }
 
   /* ---------- lecture des situations ---------- */
   const prevue = o => (o.dlv && o.dlv.planned) || "";
@@ -252,8 +252,12 @@ const TA = (function(){
       }
       for(const x of aFermer(T)){ if(await fermer(...x)) n++; }
       for(const x of C){ if(!session || session.userId!==moi) break; if(await creer(...x)) n++; }
+      perimes = 0;
     }catch(e){
-      if(e && e.perime){ pause = Date.now()+4000; loadGestion().catch(() => {}).then(() => { if(session) planifier(5000); }); }   // Gestion vient de changer : on relit, puis on reprend
+      if(e && e.perime){                                               // Gestion vient de changer : on relit, puis on reprend
+        const att = Math.min(5000*Math.pow(3, perimes++), 15*60000);   // 5 s, 15 s, 45 s… : une base illisible ne doit pas être relue sans fin
+        pause = Date.now()+att-1000; loadGestion().catch(() => {}).then(() => { if(session) planifier(att); });
+      }
       else { pause = Date.now()+60000; console.warn("tâches automatiques :", e && (e.code || e.message)); }
     }finally{ enCours = false; }
     return n;
