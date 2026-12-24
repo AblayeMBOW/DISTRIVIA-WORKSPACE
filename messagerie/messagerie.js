@@ -303,7 +303,7 @@ const MG = (function(){
     const ligne=x => {
       if(x.tache){ return `<div class="mg-aligne">${ligneTache(x.tache)}${x.tache.msgId && parId(x.tache.msgId) ? `<button class="btn ghost sm" data-a="voir-msg" data-id="${esc(x.tache.msgId)}">Voir le message</button>` : ""}</div>`; }
       const m=x.m, id=esc(idDe(m));
-      return `<div class="mg-aligne"><span class="avatar sm">${initials(userName(m.from))}</span><div class="mg-aligne-t"><div class="mg-aligne-h"><b>${e.moi==="moi" ? esc(userName(m.from))+"</b> "+x.quoi.toLowerCase() : "Vous</b> attendez "+esc(x.manque.map(prenom).join(", "))} · ${esc(cleTitre(x.cle))} · ${esc(timeAgo(m.created))}</div><button class="mg-aligne-x" data-a="voir-msg" data-id="${id}">${esc(extrait(m, 160))}</button></div>
+      return `<div class="mg-aligne"><span class="avatar sm ${teinte(userName(m.from))}">${initials(userName(m.from))}</span><div class="mg-aligne-t"><div class="mg-aligne-h"><b>${e.moi==="moi" ? esc(userName(m.from))+"</b> "+x.quoi.toLowerCase() : "Vous</b> attendez "+esc(x.manque.map(prenom).join(", "))} · ${esc(cleTitre(x.cle))} · ${esc(timeAgo(m.created))}</div><button class="mg-aligne-x" data-a="voir-msg" data-id="${id}">${esc(extrait(m, 160))}</button></div>
         <div class="mg-aligne-b">${e.moi==="moi" ? (x.act==="rep" ? `<button class="btn sm" data-a="repondre-a" data-id="${id}">Répondre</button><button class="btn ghost sm" data-a="vu-fait" data-id="${id}">C'est fait</button>` : `<button class="btn sm" data-a="voir-msg" data-id="${id}">Voter</button>`) : `<button class="btn ghost sm" data-a="relancer" data-id="${id}">Relancer</button>`}</div></div>`;
     };
     return `<div class="mg-moi"><div class="mg-onglets" role="tablist"><button role="tab" aria-selected="${e.moi==="moi"}" data-a="onglet" data-v="moi">À moi de jouer <b>${A.length}</b></button><button role="tab" aria-selected="${e.moi!=="moi"}" data-a="onglet" data-v="eux">J'attends les autres <b>${J.length}</b></button></div>
@@ -318,7 +318,7 @@ const MG = (function(){
   function rangeeConv(cle){
     const e=etat(), l=fil(cle).filter(m => !programme(m)), d=l[l.length-1], n=nonLus(cle).length, r=refDe(cle), br=e.brouillons[cle], autre=cle.startsWith("dm:") ? autreDe(cle) : null, ecr=quiEcrit(cle);
     let vis, plus="";
-    if(autre!=null) vis=`<span class="avatar sm">${initials(userName(autre))}<i class="dot ${statusDotClass(autre)}"></i></span>`;
+    if(autre!=null) vis=`<span class="avatar sm ${teinte(userName(autre))}">${initials(userName(autre))}<i class="dot ${statusDotClass(autre)}"></i></span>`;
     else if(r){ const o=objet(r); vis=`<span class="mg-vis obj">${ic(ICO[r.k]||"box",15)}</span>`; if(o && r.k==="cmd"){ const s=resume(o, null); plus=puce(s.nom, s.ton); } }
     else vis=`<span class="mg-vis">#</span>`;
     const sous= ecr ? `<span class="mg-ecrit">${esc(ecr)}</span>` : br && br.txt && cle!==cleCourante() ? `<span class="mg-br">Brouillon :</span> ${esc(br.txt.slice(0,60))}` : d ? (d.from===session.userId ? "Vous : " : autre!=null ? "" : esc(prenom(d.from))+" : ")+esc(extrait(d, 60)) : r ? esc(GENRE[r.k]) : autre!=null ? (isOnline(autre) ? STATUS[statusOf(autre)] : "Hors ligne") : "Aucun message";
@@ -332,7 +332,7 @@ const MG = (function(){
     const ob=suggereObjets(q, 6); if(ob.length) R.push(["Dossiers", ob.map(r => rangeeConv("chan:obj:"+r.k+":"+r.id))]);
     const ms_=[]; index().forEach((l, cle) => l.forEach(m => { if(!m.recalled && !programme(m) && a(m.text||"")) ms_.push([m, cle]); }));
     ms_.sort((x,y) => x[0].created<y[0].created ? 1 : -1);
-    if(ms_.length) R.push([pl(ms_.length,"message"), ms_.slice(0,30).map(([m, cle]) => `<button class="mg-conv" data-a="voir-msg" data-id="${esc(idDe(m))}"><span class="avatar sm">${initials(userName(m.from))}</span><span class="mg-conv-t"><span class="mg-conv-h"><b>${esc(prenom(m.from))}</b><time>${esc(quand(m.created))}</time></span><span class="mg-conv-s"><span>${surligne(extraitAutour(m.text, s), s)}</span></span><span class="mg-ou">${esc(cleTitre(cle))}</span></span></button>`)]);
+    if(ms_.length) R.push([pl(ms_.length,"message"), ms_.slice(0,30).map(([m, cle]) => `<button class="mg-conv" data-a="voir-msg" data-id="${esc(idDe(m))}"><span class="avatar sm ${teinte(userName(m.from))}">${initials(userName(m.from))}</span><span class="mg-conv-t"><span class="mg-conv-h"><b>${esc(prenom(m.from))}</b><time>${esc(quand(m.created))}</time></span><span class="mg-conv-s"><span>${surligne(extraitAutour(m.text, s), s)}</span></span><span class="mg-ou">${esc(cleTitre(cle))}</span></span></button>`)]);
     return R.length ? R.map(([t, l]) => `<div class="mg-sec">${esc(t)}</div>${l.join("")}`).join("") : `<div class="mg-rien">Rien pour « ${esc(q)} ».</div>`;
   }
   const extraitAutour = (t, s) => { t=String(t).replace(/\s+/g," "); const i=sansAccent(t).indexOf(s); return i>28 ? "…"+t.slice(i-20, i+60) : t.slice(0,80); };
@@ -377,11 +377,11 @@ const MG = (function(){
   }
   function bulle(m, suite, vus, avatars, T){
     const moi=m.from===session.userId, id=esc(idDe(m)), f=programme(m);
-    if(m.recalled) return `<div class="mg-m ${moi?"moi":""} ${suite?"suite":""}" data-id="${id}">${moi?"":suite?`<span class="mg-av"></span>`:`<span class="avatar sm mg-av">${initials(userName(m.from))}</span>`}<div class="mg-b rappele">Message rappelé</div></div>`;
+    if(m.recalled) return `<div class="mg-m ${moi?"moi":""} ${suite?"suite":""}" data-id="${id}">${moi?"":suite?`<span class="mg-av"></span>`:`<span class="avatar sm mg-av ${teinte(userName(m.from))}">${initials(userName(m.from))}</span>`}<div class="mg-b rappele">Message rappelé</div></div>`;
     const t=tacheDe(m), refs=refsDe(m).filter(r => objet(r) && "chan:obj:"+r.k+":"+r.id!==cleDe(m)), re=Object.entries(m.reactions||{}).filter(([k,v]) => k!=="pin" && (v||[]).length), pin=((m.reactions||{}).pin||[]).length;
     const cit=m.replyToId ? `<button class="mg-cit" data-a="voir-msg" data-id="${esc(m.replyToId)}"><b>${esc(m.replyToName||"")}</b>${esc((m.replyToText||"Pièce jointe").slice(0,110))}</button>` : "";
     return `<div class="mg-m ${moi?"moi":""} ${suite?"suite":""} ${f?"prevu":""} ${citeMoi(m)?"cite":""}" data-id="${id}">
-      ${moi?"":suite?`<span class="mg-av"></span>`:`<span class="avatar sm mg-av">${initials(userName(m.from))}</span>`}
+      ${moi?"":suite?`<span class="mg-av"></span>`:`<span class="avatar sm mg-av ${teinte(userName(m.from))}">${initials(userName(m.from))}</span>`}
       <div class="mg-c">${moi||suite?"":`<div class="mg-qui">${esc(userName(m.from))}</div>`}
         <div class="mg-b" data-tape>${cit}${m.poll?sondage(m):m.text?`<div class="mg-txt">${html(m)}</div>`:""}${piece(m)}${refs.slice(0,3).map(r => carte(r, m, T)).join("")}${t && T===null?ligneTache(t):""}
           <div class="mg-pied">${pin?`<span title="Épinglé">${ic("pin",11)}</span>`:""}${m.edited?"modifié · ":""}<time title="${esc(nomJour(m.created))}">${clockHM(m.created)}</time>${moi && !f?etatEnvoi(m, vus):""}</div></div>
@@ -461,7 +461,7 @@ const MG = (function(){
     const h=el("chat-head"); if(!h) return;
     const cle=cleCourante(), r=refDe(cle), mob=isMobile(); let g="", s="";
     if(surMoi()){ g=`<b>À moi de jouer</b>`; s="Ce qui attend une réponse, dans toutes les conversations"; }
-    else if(dmWith){ g=`<span class="avatar sm">${initials(userName(dmWith))}<i class="dot ${statusDotClass(dmWith)}"></i></span><b>${esc(userName(dmWith))}</b>`; s=isOnline(dmWith) ? STATUS[statusOf(dmWith)] : presOf(dmWith).at ? "vu "+timeAgo(new Date(presOf(dmWith).at).toISOString()).replace(/^à l'instant$/,"à l'instant") : "hors ligne"; }
+    else if(dmWith){ g=`<span class="avatar sm ${teinte(userName(dmWith))}">${initials(userName(dmWith))}<i class="dot ${statusDotClass(dmWith)}"></i></span><b>${esc(userName(dmWith))}</b>`; s=isOnline(dmWith) ? STATUS[statusOf(dmWith)] : presOf(dmWith).at ? "vu "+timeAgo(new Date(presOf(dmWith).at).toISOString()).replace(/^à l'instant$/,"à l'instant") : "hors ligne"; }
     else if(r){ const o=objet(r); g=`<span class="mg-vis obj">${ic(ICO[r.k]||"box",16)}</span><b>${esc(nomObjet(r))}</b>`; if(o && r.k==="cmd"){ const x=resume(o, instantT()); g+=puce(x.nom, x.ton); s=esc(clientDe(o)); } else s=GENRE[r.k]||""; }
     else { const n=equipe().filter(u => u.id===session.userId || isOnline(u.id)).length; g=`<span class="mg-vis">#</span><b>${esc((CHANNELS.find(c => c.id===currentChannel)||{ name:currentChannel }).name)}</b>`; s="Toute l'équipe · "+pl(n,"en ligne","en ligne"); }
     const ecr=quiEcrit(cle), pins=surMoi() ? [] : fil(cle).filter(m => !m.recalled && ((m.reactions||{}).pin||[]).length);
