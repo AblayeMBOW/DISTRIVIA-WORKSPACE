@@ -548,11 +548,8 @@ table tbody tr:hover, table tr:hover td { background: rgba(245,241,232,.55); }
 ::selection { background: rgba(200,94,45,.25); }
 
 </style>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..600&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..600&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
   /* Phase 2 — charte commune aux 3 applications : Montserrat (titres) + Inter (texte) */
   body{font-family:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;}
@@ -882,8 +879,37 @@ td.num,th.num{white-space:nowrap;}
 </head>
 <body>
 <div id="root"></div>
+<script>
+/* Ouverture : jamais d'attente muette (même principe que Gestion). Tant que la carte « data-attente » est affichée, on dit
+   ce qui se passe (8 s : c'est lent ; 20 s : bouton Réessayer). Placé avant toute bibliothèque pour agir même si l'une
+   ne répond pas. Rien n'est effacé : Réessayer recharge la page. */
+(function(){
+  var T={ charge:"Chargement…", lent:"La connexion est lente, encore un instant…", echec:"Le Workspace n'arrive pas à joindre DISTRIVIA. Vérifiez la connexion internet, puis réessayez.", go:"Réessayer" };
+  var carte=null, t1=0, t2=0;
+  window.attenteOuverture = function(texte){
+    var r=document.getElementById("root");
+    r.innerHTML='<div data-attente style="min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box"><div style="width:100%;max-width:360px;text-align:center"><div style="font-family:Montserrat,sans-serif;font-weight:800;font-size:22px;letter-spacing:6px;color:var(--ds-text)">DISTRIVIA</div><div style="margin-top:2px;font-size:11px;letter-spacing:3px;color:var(--ds-text-3)">WORKSPACE</div><div style="width:62px;height:3px;margin:10px auto 0;background:#AD4F1D"></div><p role="status" style="margin:18px 0 0;font-size:14px;line-height:1.5;color:var(--ds-text-2,var(--ds-text))"></p></div></div>';
+    clearTimeout(t1); clearTimeout(t2); carte=r.querySelector("[data-attente]"); dire(texte||T.charge);
+    t1=setTimeout(function(){ dire(T.lent); }, 8000);
+    t2=setTimeout(function(){ window.ouvertureImpossible(); }, 20000);
+  };
+  function dire(m){ if(!carte || !carte.isConnected) return false; carte.querySelector("[role=status]").textContent=m; return true; }
+  /* sans effet si l'application s'est ouverte entre-temps ; si la réponse finit par arriver, l'ouverture continue */
+  window.ouvertureImpossible = function(m){
+    clearTimeout(t1); clearTimeout(t2);
+    if(!dire(m||T.echec) || carte.querySelector("button")) return;
+    var b=document.createElement("button"); b.className="btn b"; b.id="ouv-go"; b.style.cssText="width:100%;margin-top:16px"; b.textContent=T.go;
+    b.onclick=function(){ location.reload(); }; carte.firstChild.appendChild(b);
+  };
+  window.addEventListener("online", function(){ if(carte && carte.isConnected && carte.querySelector("button")) location.reload(); });
+  window.attenteOuverture();
+})();
+</script>
 <div id="modal"></div>
 <div id="toast"></div>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="design/dessins.js"></script>
 <script src="messagerie/messagerie.js"></script>
 <script src="taches/automatiques.js"></script>
@@ -928,6 +954,8 @@ if(FB_OK){
     // Phase 1 : plus de connexion anonyme — compte Firebase du personnel obligatoire (voir wsSignIn)
   }catch(e){ console.error("Firebase init:", e); }
 }
+/* Une lecture du serveur ne doit jamais bloquer l'ouverture sans fin */
+function delaiMax(p, ms){ let t; return Promise.race([p, new Promise((_, non)=>{ t=setTimeout(()=>non({ code:"timeout" }), ms||12000); })]).finally(()=>clearTimeout(t)); }
 let fbReadyP = null;
 function fbReady(){
   if(!FB_OK) return Promise.reject("non configuré");
@@ -1122,10 +1150,13 @@ function wsAuthErr(e){
 async function wsEnter(u){
   const email=String(u.email||"").toLowerCase();
   let doc=null;
-  try{ const d=await fdb.collection("staff").doc(u.uid).get({ source:"server" }); doc=d.exists?d.data():null; }catch(e){}
+  // serveur muet ou injoignable ≠ « pas de fiche » : l'employé n'est pas déconnecté pour une panne de réseau
+  let muet=false;
+  try{ const d=await delaiMax(fdb.collection("staff").doc(u.uid).get({ source:"server" })); doc=d.exists?d.data():null; }catch(e){ console.warn("ouverture:", e && e.code); muet = !e || e.code!=="permission-denied"; }
+  if(!doc && muet && !OWNER_EMAILS.includes(email)) throw { reseau:true, message:"Vos droits n'ont pas pu être vérifiés : le serveur ne répond pas. Vérifiez la connexion internet, puis réessayez. Vous restez connecté." };
   if(doc && doc.active===false) throw { message:"Accès désactivé — voir l'administrateur." };
   if(!doc && !OWNER_EMAILS.includes(email)) throw { message:"Ce compte n'a pas accès au Workspace." };
-  await loadGestion();
+  try{ await loadGestion(); }catch(e){ console.warn("ouverture:", e && e.code); if(e && e.code==="permission-denied") throw e; throw { reseau:true, message:"La base DISTRIVIA ne répond pas. Vérifiez la connexion internet, puis réessayez. Vous restez connecté." }; }
   const gu = users.find(x=> doc ? x.id===doc.userId : (x.authUid===u.uid || (x.role==="admin" && x.active!==false)));
   if(!gu) throw { message:"Compte non rattaché à un utilisateur de Gestion." };
   if(gu.active===false) throw { message:"Compte désactivé — voir l'administrateur." };
@@ -1266,7 +1297,7 @@ async function loadGestion(){
       sh.docs.forEach(d=>{ const sec=d.id.slice(0,d.id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ st[sec]=st[sec].concat(JSON.parse(d.data().items||"[]")); }catch(e){} });
       SECTIONS.forEach(sec=>st[sec].sort((a,b)=>(typeof a.id==="number"&&typeof b.id==="number")?a.id-b.id:String(a.id).localeCompare(String(b.id))));
       users = st.users||[]; const chg = majDroits(); gestionState = filtrerGestion(st); gestionRev = meta.data().rev; if(chg) setTimeout(()=>{ if(session) render(); }, 0);
-    }catch(e){ console.warn("erp:", e); }
+    }catch(e){ console.warn("erp:", e); if(e && e.code && !session) throw e; }   // à l'ouverture, une lecture refusée ou coupée n'est pas une base vide
     return;
   }
   const snap = await fdb.collection("distrivia").doc("etat").get();
@@ -1407,7 +1438,7 @@ function bindLogin(){
       if(!email){ try{ const d=await fdb.collection("staff_directory").doc(login).get({ source:"server" }); if(d.exists) email=d.data().email; }catch(e){} }
       if(!email){ el("lg-fb").innerHTML=`<div class="err">Identifiant inconnu, ou accès pas encore créé dans Gestion → Utilisateurs.</div>`; return; }
       const cred = await fauth.signInWithEmailAndPassword(email, pass);
-      try{ await wsEnter(cred.user); }catch(err){ try{ await fauth.signOut(); }catch(_){} throw err; }
+      try{ await wsEnter(cred.user); }catch(err){ if(err && err.reseau){ attenteOuverture(); return ouvertureImpossible(err.message); } try{ await fauth.signOut(); }catch(_){} throw err; }
       view="home"; afterLogin();
     }catch(e){ el("lg-fb").innerHTML=`<div class="err">${esc(wsAuthErr(e))}</div>`; }
   };
@@ -3529,16 +3560,17 @@ function bindDeliveries(){ /* lecture seule : rien à brancher */ }
     if((e.ctrlKey||e.metaKey) && (e.key==="k"||e.key==="K")){ if(session){ e.preventDefault(); openCmdK(); } }
     if(e.key==="Escape"){ const m=el("modal"); if(m && m.innerHTML){ closeModal(); } }
   });
-  render(); // login si pas de session
+  if(FB_OK && !fauth) return ouvertureImpossible();            // bibliothèque Firebase absente
+  if(!FB_OK) render();
   if(FB_OK && fauth){
     // Phase 1 : reprise de session uniquement à partir d'un compte Firebase du personnel
     const u = await new Promise(res=>{ const un=fauth.onAuthStateChanged(x=>{ un(); res(x); }); });
     if(u && !u.isAnonymous && u.email){
       try{ await wsEnter(u); afterLogin(); }
-      catch(e){ console.warn("Boot:", e); try{ await fauth.signOut(); }catch(_){} session=null; render(); const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">${esc(wsAuthErr(e))}</div>`; }
-    } else if(u && u.isAnonymous){ try{ await fauth.signOut(); }catch(e){} }
+      catch(e){ console.warn("Boot:", e); if(e && e.reseau) return ouvertureImpossible(e.message); try{ await fauth.signOut(); }catch(_){} session=null; render(); const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">${esc(wsAuthErr(e))}</div>`; }
+    } else { if(u && u.isAnonymous){ try{ await fauth.signOut(); }catch(e){} } render(); }   // pas de session : connexion
   }
-})();
+})().catch(e=>{ console.error("ouverture:", e); ouvertureImpossible(); });
 </script>
 </body>
 </html>
