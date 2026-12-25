@@ -882,6 +882,18 @@ td.num,th.num{white-space:nowrap;}
 </head>
 <body>
 <div id="root"></div>
+<script>/* Alerte en cas de panne : note les erreurs dès la première seconde, avant toute bibliothèque. partage/distrivia-pannes.js les trie,
+   prévient l'utilisateur et la direction. Les options « ecran », « compte » et « jeton » sont données plus bas par l'application. */
+(function(w){
+  var P=w.PANNES={ app:"workspace", racine:"root", q:[], clic:0 };
+  P.noter=function(e,genre,precision){ P.q.push([e,genre,Date.now(),P.clic,precision]); if(P.suite) P.suite(); };
+  function rate(e){ P.noter(e,"ecran"); throw e; }
+  P.proteger=function(f){ return function(){ var r; try{ r=f.apply(this,arguments); }catch(e){ rate(e); } return r&&r.then ? r.then(null,rate) : r; }; };
+  w.addEventListener("error",function(e){ P.noter(e); },true);
+  w.addEventListener("unhandledrejection",function(e){ P.noter(e); });
+  w.addEventListener("click",function(){ P.clic=Date.now(); },true);
+})(window);</script>
+<script async src="partage/distrivia-pannes.js"></script>
 <script>
 /* Ouverture : jamais d'attente muette (même principe que Gestion). Tant que la carte « data-attente » est affichée, on dit
    ce qui se passe (8 s : c'est lent ; 20 s : bouton Réessayer). Placé avant toute bibliothèque pour agir même si l'une
@@ -894,7 +906,7 @@ td.num,th.num{white-space:nowrap;}
     r.innerHTML='<div data-attente style="min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box"><div style="width:100%;max-width:360px;text-align:center"><div style="font-family:Montserrat,sans-serif;font-weight:800;font-size:22px;letter-spacing:6px;color:var(--ds-text)">DISTRIVIA</div><div style="margin-top:2px;font-size:11px;letter-spacing:3px;color:var(--ds-text-3)">WORKSPACE</div><div style="width:62px;height:3px;margin:10px auto 0;background:#AD4F1D"></div><p role="status" style="margin:18px 0 0;font-size:14px;line-height:1.5;color:var(--ds-text-2,var(--ds-text))"></p></div></div>';
     clearTimeout(t1); clearTimeout(t2); carte=r.querySelector("[data-attente]"); dire(texte||T.charge);
     t1=setTimeout(function(){ dire(T.lent); }, 8000);
-    t2=setTimeout(function(){ window.ouvertureImpossible(); }, 20000);
+    t2=setTimeout(function(){ if(carte && carte.isConnected && navigator.onLine!==false) window.PANNES&&PANNES.noter({ message:"Le serveur n'a pas répondu en 20 secondes" },"lenteur"); window.ouvertureImpossible(); }, 20000);
   };
   function dire(m){ if(!carte || !carte.isConnected) return false; carte.querySelector("[role=status]").textContent=m; return true; }
   /* sans effet si l'application s'est ouverte entre-temps ; si la réponse finit par arriver, l'ouverture continue */
@@ -922,6 +934,7 @@ td.num,th.num{white-space:nowrap;}
 <script src="suivi/planning.js"></script>
 <script src="recherche/recherche.js"></script>
 <script src="recherche/nouveautes.js"></script>
+<script src="partage/distrivia-pannes-suivi.js"></script>
 <script>
 
 /* ===== Garde universelle anti double-clic (anti-doublon) =====
@@ -1075,6 +1088,7 @@ const CHANNELS = [
 function icon(name, size){
   const s=size||18;
   const P={
+    panne:'<path d="M12 3 2 20h20L12 3zM12 10v4M12 17v.01"/>',
     home:'<path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/>',
     book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
     store:'<path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9h18M9 20v-6h6v6"/>',
@@ -1203,7 +1217,7 @@ function wsPeut(d){
   return Array.isArray(a.permissions) ? def[1].some(k=>a.permissions.includes(k)) : def[0].some(k=>(a.perms||{})[k]===true);
 }
 const VUE_DROIT = { dashboard:"finance", crm:"creances" };        // les autres écrans restent ouverts à toute l'équipe
-const VUE_ADMIN = ["historique"];                                  // journal lisible par les administrateurs seulement (règle audit_log)
+const VUE_ADMIN = ["historique","pannes"];                                  // journal lisible par les administrateurs seulement (règle audit_log)
 const wsVoit = v => VUE_ADMIN.includes(v) ? !!isAdmin() : !VUE_DROIT[v] || wsPeut(VUE_DROIT[v]);
 const estAnnonce = a => !a.type || a.type==="announcement";        // ws_announcements porte aussi réunions, pages, relances, décisions, projets
 const ALERTE_DROIT = { Encaissement:"creances", Clients:"creances", Prix:"prix", Caisse:"caisse", Objectifs:"finance" };
@@ -1478,6 +1492,7 @@ async function afterLogin(){
 function computeNotifications(){
   const out=[];
   const S = gestionState||{};
+  if(window.DistriviaPannesSuivi) DistriviaPannesSuivi.alertes().forEach(a=> out.push({ic:icon("panne",18), urgent:a.grave, txt:`Panne : <b>${esc(a.titre)}</b> (${esc(a.detail)})`, go:"pannes"}));
   // stock bas
   (S.products||[]).forEach(p=>{ if(p.stock<=(p.alert||0)){ out.push({ic:icon("box",18), urgent:p.stock<=0, txt:`Stock ${p.stock<=0?"épuisé":"bas"} : <b>${esc(p.name)}</b> (${p.stock} en stock)`, go:"notifications"}); } });
   // commandes web en attente
@@ -1514,6 +1529,7 @@ function updateBadges(){
   set("email", emailUnreadCount());
   set("tasks", myTasksTodo());
   set("rappels", RP.nonFaits());
+  set("pannes", window.DistriviaPannesSuivi ? DistriviaPannesSuivi.nombre() : 0);
   set("approvals", pendingApprovals());
   set("clients", webThreads.filter(t=>t.unreadForAdmin).length);
   const urgent = computeNotifications().filter(x=>x.urgent).length;
@@ -1543,6 +1559,7 @@ const NAV = [
   ["announcements","Annonces","megaphone"],
   ["objectives","Objectifs","chart"],
   ["historique","Historique","recall"],
+  ["pannes","Pannes","panne"],
   ["performance","Performance","trophy"],
   ["leave","Congés","leave"],
   ["attendance","Pointage","timeclock"],
@@ -1554,11 +1571,11 @@ const NAV = [
 const NAV_GROUPES = [
   ["", ["home","tasks","projects","rappels","messages","email","calendar"]],
   ["Clients", ["clients","crm","deliveries"]],
-  ["Pilotage", ["dashboard","feed","objectives","performance","historique"]],
+  ["Pilotage", ["dashboard","feed","objectives","performance","historique","pannes"]],
   ["Équipe", ["team","meeting","announcements","approvals","leave","attendance","expenses"]],
   ["Documents", ["wiki","decisions"]],
 ];
-const VIEW_TITLES = {projects:"Projets",rappels:"Rappels",historique:"Historique des actions",decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Planning d'équipe",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
+const VIEW_TITLES = {projects:"Projets",rappels:"Rappels",historique:"Historique des actions",pannes:"Pannes",decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Planning d'équipe",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
 
 const _UA_MOBILE = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(navigator.userAgent||"");
 function isMobile(){
@@ -1571,7 +1588,7 @@ window.addEventListener("resize", ()=>{ clearTimeout(window.__mrszW); window.__m
 window.addEventListener("orientationchange", ()=>{ setTimeout(()=>{ const m=isMobile(); if(m!==_lastMobileModeW){ _lastMobileModeW=m; try{ render(); }catch(e){} } }, 350); });
 let mNavTab = "home";          // onglet actif de la barre du bas
 function render(){
-  claudeSync(); assistantSync();
+  claudeSync(); assistantSync(); if(window.DistriviaPannesSuivi) DistriviaPannesSuivi.synchroniser();
   const root=el("root");
   if(!session){ root.innerHTML=vLogin(); bindLogin(); return; }
   if(isMobile()){ return renderMobile(); }
@@ -1681,6 +1698,7 @@ function mBadge(v){
   if(v==="email") return emailUnreadCount();
   if(v==="tasks") return myTasksTodo();
   if(v==="rappels") return RP.nonFaits();
+  if(v==="pannes") return window.DistriviaPannesSuivi ? DistriviaPannesSuivi.nombre() : 0;
   if(v==="clients") return webThreads.filter(t=>t.unreadForAdmin).length;
   if(v==="approvals") return pendingApprovals();
   if(v==="expenses") return isAdmin()?pendingExpenses():0;
@@ -1812,6 +1830,7 @@ function renderMain(){
   else if(view==="projects") garderSaisie(c, ()=>{ c.innerHTML=PJ.vue(); PJ.brancher(); });
   else if(view==="rappels") garderSaisie(c, ()=>{ c.innerHTML=RP.vue(); RP.brancher(); });
   else if(view==="historique"){ c.innerHTML=HA.vue(); HA.brancher(); }
+  else if(view==="pannes"){ if(!window.DistriviaPannesSuivi) c.innerHTML=`<div class="panel"><p class="empty">Le suivi des pannes n'a pas pu être chargé. Rechargez la page.</p></div>`; else { c.innerHTML=DistriviaPannesSuivi.vue(); DistriviaPannesSuivi.brancher(); } }
   else if(view==="calendar"){ if(!PL.occupe()) garderSaisie(c, ()=>{ c.innerHTML=PL.vue(); PL.brancher(); }); }
   else if(view==="performance"){ c.innerHTML=vPerformance(); }
   else if(view==="approvals"){ c.innerHTML=vApprovals(); bindApprovals(); }
@@ -3497,6 +3516,15 @@ function vDeliveries(){
     <div class="tablewrap"><table><tr><th>Client</th><th>Commande</th><th>Statut</th><th>Date</th></tr>${old.map(d=>`<tr><td>${esc(d.client||"")}</td><td>${esc(d.orderRef||"")}</td><td>${esc(d.status||"")}</td><td>${esc(d.date||"")}</td></tr>`).join("")}</table></div></details>`:""}`;
 }
 function bindDeliveries(){ /* lecture seule : rien à brancher */ }
+/* ============ ALERTE EN CAS DE PANNE (partage/distrivia-pannes.js : envoi ; distrivia-pannes-suivi.js : suivi, administrateurs) ============ */
+PANNES.ecran = ()=> session ? VIEW_TITLES[view] || "" : "Connexion";
+PANNES.compte = ()=>{ const u = fauth && fauth.currentUser; return u && session ? { uid:u.uid, profil:"employe" } : {}; };
+PANNES.jeton = ()=>{ const u = fauth && fauth.currentUser; return u && !u.isAnonymous ? u.getIdToken() : null; };
+render = PANNES.proteger(render); renderMain = PANNES.proteger(renderMain);
+if(window.DistriviaPannesSuivi && fdb) DistriviaPannesSuivi.installer({ app:"workspace", db:fdb, heure:()=>firebase.firestore.FieldValue.serverTimestamp(),
+  admin:()=>!!isAdmin(), compte:()=>session && session.userId, moi:()=>session && session.name, dire:toast,
+  nom:(uid, profil)=> profil==="employe" ? (((gestionState||{}).users||[]).find(u=>u.authUid===uid)||{}).name : "",
+  change:()=>{ if(!session) return; updateBadges(); if(view==="notifications") renderMain(); }, prevenir:(titre, detail)=>{ toast(titre+". "+detail); notifySound(); pushNotif(titre, detail); } });
 /* ============ BOOT ============ */
 (async function boot(){
   applyTheme();
@@ -3521,7 +3549,7 @@ function bindDeliveries(){ /* lecture seule : rien à brancher */ }
       catch(e){ console.warn("Boot:", e); if(e && e.reseau) return ouvertureImpossible(e.message); try{ await fauth.signOut(); }catch(_){} session=null; render(); const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">${esc(wsAuthErr(e))}</div>`; }
     } else { if(u && u.isAnonymous){ try{ await fauth.signOut(); }catch(e){} } render(); }   // pas de session : connexion
   }
-})().catch(e=>{ console.error("ouverture:", e); ouvertureImpossible(); });
+})().catch(e=>{ console.error("ouverture:", e); PANNES.noter(e,"ouverture"); ouvertureImpossible(); });
 </script>
 </body>
 </html>
