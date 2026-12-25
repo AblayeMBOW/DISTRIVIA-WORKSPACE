@@ -781,7 +781,10 @@ const MG = (function(){
   ["online","offline"].forEach(n => window.addEventListener(n, () => { if(!session) return; if(n==="online") Object.values(etat().file).filter(m => m.echec).forEach(m => renvoyer(m.id)); if(view==="messages") rendreReseau(); }));
   document.addEventListener("keydown", ev => { if(ev.key==="Escape" && session && view==="messages" && E.T!=null && !el("modal").innerHTML) present(); });
 
-  return { vue, brancher, maj, recevoir, reprendre, aller, retour, voirMessage, totalNonLus, rendreCorps, fenetreSondage, titreMobile, cleDm, lireDemande, lireDate, sansDate, sansAccent, html, commandeA, resume, faits, aFaire, jattends, mentionsDe, plein:() => !!session && view==="messages" && isMobile() && etat().ecran==="fil" };
+  /* Pour la recherche et le résumé des nouveautés : seulement ce que cet employé peut lire (ni rappelé, ni programmé par un autre) */
+  function tousMessages(){ const L=[]; index().forEach((l, cle) => { const ou=cle.startsWith("dm:") ? "message privé" : nomFil(cle), nl=new Set(nonLus(cle)); l.forEach(m => { if(!m.recalled && (!programme(m) || m.from===session.userId)) L.push({ m, cle, ou, nonlu:nl.has(m) }); }); }); return L; }
+  function manques(de, a){ const R=[]; index().forEach((x, cle) => { const L=nonLus(cle).filter(m => { const t=ms(m.created); return t>de && t<=a && !programme(m); }); if(!L.length) return; const c=L.filter(citeMoi), prive=cle.startsWith("dm:"); R.push({ cle, L, prive, cite:c.length>0, nom:nomFil(cle), dernier:!prive && c.length ? c[c.length-1] : L[L.length-1] }); }); return R; }
+  return { tousMessages, manques, extrait, vue, brancher, maj, recevoir, reprendre, aller, retour, voirMessage, totalNonLus, rendreCorps, fenetreSondage, titreMobile, cleDm, lireDemande, lireDate, sansDate, sansAccent, html, commandeA, resume, faits, aFaire, jattends, mentionsDe, plein:() => !!session && view==="messages" && isMobile() && etat().ecran==="fil" };
 })();
 window.MG = MG;
 /* Noms attendus par le reste de l'application */
