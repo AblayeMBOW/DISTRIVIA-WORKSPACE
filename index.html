@@ -877,6 +877,7 @@ td.num,th.num{white-space:nowrap;}
 <link rel="stylesheet" href="taches/automatiques.css">
 <link rel="stylesheet" href="design/habillage.css">
 <link rel="stylesheet" href="suivi/suivi.css">
+<link rel="stylesheet" href="suivi/planning.css">
 </head>
 <body>
 <div id="root"></div>
@@ -917,6 +918,7 @@ td.num,th.num{white-space:nowrap;}
 <script src="suivi/historique.js"></script>
 <script src="suivi/rappels.js"></script>
 <script src="suivi/projets.js"></script>
+<script src="suivi/planning.js"></script>
 <script>
 
 /* ===== Garde universelle anti double-clic (anti-doublon) =====
@@ -1276,7 +1278,7 @@ function userById(id){ return users.find(u=>u.id===id); }
    rechargement (au plus toutes les 3 s) puis rafraîchissement des écrans qui lisent Gestion. */
 let _gWatch=null, _gTimer=null, _gRev=null;
 let gestionRev=null;                                          // révision de la base Gestion gardée en mémoire (tâches automatiques)
-const GESTION_VIEWS=["home","notifications","deliveries","expenses","crm","dashboard","objectives"];
+const GESTION_VIEWS=["calendar","home","notifications","deliveries","expenses","crm","dashboard","objectives"];
 function watchGestion(){
   if(_gWatch || !FB_OK || typeof fdb==="undefined") return;
   try{
@@ -1456,7 +1458,7 @@ function logout(){
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
   session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
-  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); render();
+  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); PL.oublier(); render();
 }
 window.logout=logout;
 async function afterLogin(){
@@ -1464,7 +1466,7 @@ async function afterLogin(){
   startPresence();
   attachListeners();
   // recharge Gestion en arrière-plan pour les notifications (stock, commandes…)
-  loadGestion().then(()=>{ if(view==="home"||view==="notifications") renderMain(); else if(view==="messages") MG.maj(); });
+  loadGestion().then(()=>{ if(["home","notifications","calendar"].includes(view)) renderMain(); else if(view==="messages") MG.maj(); });
   watchGestion();
   window.addEventListener("beforeunload", ()=>{ /* présence expirera d'elle-même */ });
 }
@@ -1531,7 +1533,7 @@ const NAV = [
   ["projects","Projets","target"],
   ["rappels","Rappels","clock"],
   ["deliveries","Livraisons","truck"],
-  ["calendar","Calendrier","calendar"],
+  ["calendar","Planning","calendar"],
   ["wiki","Base de connaissances","book"],
   ["decisions","Registre des décisions","scale"],
   ["approvals","Validations","approve"],
@@ -1553,7 +1555,7 @@ const NAV_GROUPES = [
   ["Équipe", ["team","meeting","announcements","approvals","leave","attendance","expenses"]],
   ["Documents", ["wiki","decisions"]],
 ];
-const VIEW_TITLES = {projects:"Projets",rappels:"Rappels",historique:"Historique des actions",decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Calendrier",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
+const VIEW_TITLES = {projects:"Projets",rappels:"Rappels",historique:"Historique des actions",decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Planning d'équipe",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
 
 const _UA_MOBILE = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(navigator.userAgent||"");
 function isMobile(){
@@ -1849,7 +1851,7 @@ function renderMain(){
   else if(view==="projects") garderSaisie(c, ()=>{ c.innerHTML=PJ.vue(); PJ.brancher(); });
   else if(view==="rappels") garderSaisie(c, ()=>{ c.innerHTML=RP.vue(); RP.brancher(); });
   else if(view==="historique"){ c.innerHTML=HA.vue(); HA.brancher(); }
-  else if(view==="calendar"){ c.innerHTML=vCalendar(); bindCalendar(); }
+  else if(view==="calendar"){ if(!PL.occupe()) garderSaisie(c, ()=>{ c.innerHTML=PL.vue(); PL.brancher(); }); }
   else if(view==="performance"){ c.innerHTML=vPerformance(); }
   else if(view==="approvals"){ c.innerHTML=vApprovals(); bindApprovals(); }
   else if(view==="announcements"){ c.innerHTML=vAnnouncements(); bindAnnouncements(); }
@@ -2433,8 +2435,8 @@ function taskCard(tk){
     </div>
   </div>`;
 }
-function taskDialog(tk){
-  const opts = users.filter(u=>u.active!==false).map(u=>`<option value="${u.id}" ${tk&&tk.assignee===u.id?"selected":""}>${esc(u.name)}</option>`).join("");
+function taskDialog(tk, pre){                                  // pre : { due, assignee } proposés pour une nouvelle tâche (planning)
+  const opts = users.filter(u=>u.active!==false).map(u=>`<option value="${u.id}" ${(tk||pre||{}).assignee===u.id?"selected":""}>${esc(u.name)}</option>`).join("");
   const subs = (tk&&tk.subtasks)||[];
   const comments = (tk&&tk.comments)||[];
   const doneCount = subs.filter(s=>s.done).length;
@@ -2445,7 +2447,7 @@ function taskDialog(tk){
     <div class="grid g2">
       <div><label>Assigné à</label><select id="tk-assignee">${opts}</select></div>
       <div><label>Priorité</label><select id="tk-prio"><option value="low" ${!tk||tk.priority==="low"?"selected":""}>Normal</option><option value="med" ${tk&&tk.priority==="med"?"selected":""}>Moyen</option><option value="high" ${tk&&tk.priority==="high"?"selected":""}>Urgent</option></select></div>
-      <div><label>Échéance</label><input type="date" id="tk-due" value="${tk?tk.due||"":""}"></div>
+      <div><label>Échéance</label><input type="date" id="tk-due" value="${(tk||pre||{}).due||""}"></div>
       <div><label>Lien commande (facultatif)</label><input id="tk-link" value="${tk?esc(tk.linkOrder||""):""}" placeholder="Ex. CMD-0042"></div>
       ${PJ.choix(tk)}
     </div>
@@ -2892,67 +2894,6 @@ function vNotifications(){
     ${notifs.length? notifs.map(n=>`<div class="notif-item ${n.urgent?'urgent':''}"><div class="ic">${n.ic}</div><div class="tx">${n.txt}</div>${n.urgent?'<span class="pill high">Urgent</span>':""}</div>`).join("") : `<p class="empty">Tout est sous contrôle, aucune alerte.</p>`}
   </div>
 `;
-}
-
-/* ============ CALENDRIER D'ÉQUIPE ============ */
-let calMonth = (function(){ const d=new Date(); return {y:d.getFullYear(), m:d.getMonth()}; })();
-function calEvents(){
-  // rassemble tâches (échéance), congés (approuvés), réunions
-  const ev={}; // "YYYY-MM-DD" -> [{type,label}]
-  const add=(date,type,label)=>{ if(!date) return; const k=String(date).slice(0,10); (ev[k]=ev[k]||[]).push({type,label}); };
-  wsTasks.forEach(tk=>{ if(tk.due) add(tk.due,"task",tk.title); });
-  wsLeave.filter(l=>l.status==="approved").forEach(l=>{
-    // étale sur la période
-    let d=new Date(l.from), end=new Date(l.to);
-    let guard=0;
-    while(d<=end && guard<60){ add(d.toISOString().slice(0,10),"leave",userName(l.user)+" — "+(wsPeut("rh")||concerne(l.user)?l.type:"Absent")); d.setDate(d.getDate()+1); guard++; }
-  });
-  RP.duCalendrier().forEach(r=> add(r.date,"rappel",r.label));
-  PJ.tous().filter(p=>p.status==="actif" && p.due).forEach(p=> add(p.due,"projet","Fin du projet « "+p.title+" »"));
-  wsAnnouncements.filter(a=>a.type==="meeting").forEach(a=> add(a.created,"meet",a.title||"Réunion"));
-  return ev;
-}
-function vCalendar(){
-  const ev=calEvents();
-  const first=new Date(calMonth.y, calMonth.m, 1);
-  const startDow=(first.getDay()+6)%7; // lundi=0
-  const daysInMonth=new Date(calMonth.y, calMonth.m+1, 0).getDate();
-  const monthName=first.toLocaleDateString("fr-FR",{month:"long",year:"numeric"});
-  const todayStr=today();
-  const cells=[];
-  // jours du mois précédent (remplissage)
-  const prevDays=new Date(calMonth.y, calMonth.m, 0).getDate();
-  for(let i=startDow-1;i>=0;i--) cells.push({d:prevDays-i, other:true});
-  for(let d=1; d<=daysInMonth; d++) cells.push({d, other:false});
-  while(cells.length%7!==0) cells.push({d:cells.length, other:true, tail:true});
-  const dows=["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"];
-  return `
-  <div class="row barre">
-    <h3 style="color:var(--ds-info);text-transform:capitalize">${monthName}</h3>
-    <div class="row"><button class="btn ghost sm" id="cal-prev">‹ Précédent</button><button class="btn ghost sm" id="cal-today">Aujourd'hui</button><button class="btn ghost sm" id="cal-next">Suivant ›</button></div>
-  </div>
-  <div class="panel cal">
-    <div class="cal-grid">${dows.map(d=>`<div class="cal-dow">${d}</div>`).join("")}</div>
-    <div class="cal-grid" style="margin-top:4px">
-      ${cells.map(c=>{
-        if(c.other) return `<div class="cal-cell other"><div class="d">${c.tail?"":c.d}</div></div>`;
-        const dateStr=`${calMonth.y}-${String(calMonth.m+1).padStart(2,"0")}-${String(c.d).padStart(2,"0")}`;
-        const items=ev[dateStr]||[];
-        return `<div class="cal-cell ${dateStr===todayStr?'today':''}"><div class="d">${c.d}</div>
-          ${items.slice(0,3).map(it=>`<span class="cal-ev ${it.type}" title="${esc(it.label)}">${esc(it.label)}</span>`).join("")}
-          ${items.length>3?`<span class="muted" style="font-size:12px">+${items.length-3}</span>`:""}
-        </div>`;
-      }).join("")}
-    </div>
-    <div class="cal-leg"><span class="task">Tâche</span><span class="leave">Congé</span><span class="meet">Réunion</span><span class="projet">Fin de projet</span><span class="rappel">Rappel (vous seul)</span></div>
-  </div>
-  ${(()=>{ const cle=`${calMonth.y}-${String(calMonth.m+1).padStart(2,"0")}`, J=Object.keys(ev).filter(k=>k.startsWith(cle) && (k>=todayStr || !todayStr.startsWith(cle))).sort(); return `<div class="panel cal-liste"><h3>${todayStr.startsWith(cle)?"À venir":"Ce mois-là"}</h3>${J.length?J.map(k=>`<div class="ln"><time>${dateCourte(k)}</time><div class="ln-t">${ev[k].map(it=>`<span class="cal-l ${it.type}">${esc(it.label)}</span>`).join("")}</div></div>`).join(""):`<p class="empty">Rien de prévu.</p>`}</div>`; })()}`;
-}
-function bindCalendar(){
-  const p=el("cal-prev"), n=el("cal-next"), t=el("cal-today");
-  if(p) p.onclick=()=>{ calMonth.m--; if(calMonth.m<0){calMonth.m=11;calMonth.y--;} renderMain(); };
-  if(n) n.onclick=()=>{ calMonth.m++; if(calMonth.m>11){calMonth.m=0;calMonth.y++;} renderMain(); };
-  if(t) t.onclick=()=>{ const d=new Date(); calMonth={y:d.getFullYear(),m:d.getMonth()}; renderMain(); };
 }
 
 /* ============ PERFORMANCE / CLASSEMENT ============ */
@@ -3545,7 +3486,7 @@ function crmDialog(c){
 const DLV_COLS=[["a_preparer","À préparer"],["preparee","Préparées"],["expediee","En livraison"],["suivi","Partielles, reportées, échouées"],["livree","Livrées (7 jours)"]];
 const DLV_LABEL={a_preparer:"À préparer",preparee:"Préparée",expediee:"En livraison",partielle:"Livrée en partie",reportee:"Reportée",echouee:"Échec",livree:"Livrée",retournee:"Retournée"};
 function deliveriesList(){ return wsAnnouncements.filter(a=>a.type==="delivery").sort((a,b)=>(b.created<a.created?-1:1)); }
-function gestionDeliveries(){
+function gestionDeliveries(tout){                              // tout : aussi les livraisons terminées depuis plus de 7 jours (planning)
   const C=DistriviaCalcul, G=gestionState||{}, cli=new Map((G.clients||[]).map(c=>[String(c.id),c]));
   const week=new Date(Date.now()-7*86400000).toISOString().slice(0,10);
   return (G.orders||[]).filter(o=>o && o.status!=="cancelled" && o.deliveryMode!=="pickup").map(o=>{
@@ -3555,7 +3496,7 @@ function gestionDeliveries(){
     return { o, st, col, client:c.name||"Client", address:[c.address,c.zone].filter(Boolean).join(", "), phone:c.phone||((c.dial||"")+(c.local||"")),
              driver:(o.dlv&&o.dlv.driver)||"", planned:(o.dlv&&o.dlv.planned)||"", n, done,
              lastMotif:((o.dlv&&o.dlv.history)||[]).filter(h=>h.motif).slice(-1).map(h=>h.motif)[0]||"" };
-  }).filter(d=> d.col!=="livree" || String(d.o.deliveredDate||d.o.date||"")>=week);
+  }).filter(d=> tout || d.col!=="livree" || String(d.o.deliveredDate||d.o.date||"")>=week);
 }
 function vDeliveries(){
   const all=gestionDeliveries(), old=deliveriesList();
