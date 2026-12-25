@@ -47,29 +47,31 @@
   function adresse(b) { return location.pathname + "?base=" + b; }
 
   /* Bascule d'une base à l'autre : Mon profil (menu du nom dans le Workspace) et écran de connexion.
-     Le vrai Portail est ouvert à de vrais clients : elle n'y paraît que sur un appareil de l'équipe, c'est-à-dire où
-     Gestion ou le Workspace a déjà montré cette bascule ou ouvert les essais. */
-  var EQUIPE = "distrivia-equipe";
+     Côté réel, elle n'est montrée qu'aux personnes autorisées par l'administrateur (droit « base_essais » de Gestion).
+     Gestion et le Workspace l'annoncent par autoriser(), une fois la personne connue ; l'appareil le retient jusqu'à sa
+     déconnexion, pour l'écran de connexion et pour le Portail, où un vrai client ne voit donc jamais la bascule.
+     Dans les essais, elle est toujours là : c'est le chemin du retour.
+     Affichage seulement : ce qui protège la base d'essais, ce sont ses propres comptes. */
+  var EQUIPE = "distrivia-equipe", permis = false;
+  try { permis = localStorage.getItem(EQUIPE) === "1"; } catch (e) {}
   function surPortail() { return /portail/i.test(document.documentElement.getAttribute("data-app") || ""); }
-  function appareilEquipe() { try { return localStorage.getItem(EQUIPE) === "1"; } catch (e) { return false; } }
-  function noterEquipe() { if (!surPortail()) try { localStorage.setItem(EQUIPE, "1"); } catch (e) {} }
+  function autoriser(oui) {
+    if (essais || !prete || !!oui === permis) return;
+    permis = !!oui;
+    try { if (permis) localStorage.setItem(EQUIPE, "1"); else localStorage.removeItem(EQUIPE); } catch (e) {}
+  }
   function bascule() {
-    if (!prete) return "";
-    noterEquipe();
-    if (surPortail() && !essais && !appareilEquipe()) return "";
+    if (!prete || !(essais || permis)) return "";
     var choix = [["reelle", surPortail() ? "Vrai site" : "Base réelle"], ["essais", surPortail() ? "Site d'essai" : "Base d'essais"]];
     return '<nav class="dv-bases" aria-label="Changer de base">' + choix.map(function (c) {
       return c[0] === nom ? '<span aria-current="true">' + c[1] + "</span>" : '<a href="' + adresse(c[0]) + '">' + c[1] + "</a>";
     }).join("") + "</nav>";
   }
-  // à la connexion : seulement là où les essais servent déjà, pour revenir sur ses pas sans connaître l'adresse
-  function basculeConnexion() { return prete && (essais || appareilEquipe()) ? bascule() : ""; }
 
   window.DISTRIVIA_FIREBASE = BASES[nom];
-  window.DISTRIVIA_BASE = { nom: nom, prete: prete, essais: essais, lien: lien, adresse: adresse, bascule: bascule, basculeConnexion: basculeConnexion };
+  window.DISTRIVIA_BASE = { nom: nom, prete: prete, essais: essais, lien: lien, adresse: adresse, bascule: bascule, autoriser: autoriser };
 
   if (prete) document.addEventListener("DOMContentLoaded", function () {
-    if (essais) noterEquipe();
     var st = document.createElement("style");
     st.textContent = ".dv-bases{display:flex;gap:3px;padding:3px;border-radius:9px;background:var(--ds-sunken);border:1px solid var(--ds-border);font-size:13px;font-weight:600;line-height:1.3}"
       + ".dv-bases>*{flex:1;display:flex;align-items:center;justify-content:center;min-height:38px;padding:0 12px;border-radius:7px;text-align:center;text-decoration:none;color:var(--ds-text);white-space:nowrap}"
@@ -1319,7 +1321,8 @@ const WS_DROITS = {
   creances: [["orders_create","orders_pay","clients_manage","clients_edit","cash_view","accounting","control"], ["commandes.creer","ENCASH","clients.creer","clients.modifier","encaissements.consulter","comptabilite.consulter"]],
   prix:     [["products_manage","control","accounting"], ["MANAGE_PRICES","rapports.consulter","comptabilite.consulter"]],
   ventes:   [["orders_create","control","monitoring"], ["commandes.creer","rapports.consulter"]],
-  rh:       [["hr"], ["rh.consulter"]]
+  rh:       [["hr"], ["rh.consulter"]],
+  essais:   [["base_essais"], []]                                 // voir la bascule vers la base d'essais : donné par l'administrateur dans Gestion
 };
 /* même règle que can() dans Gestion : la fiche serveur fait foi ; la copie de la base ne peut que retirer */
 function droitsFiche(doc, gu){
@@ -1567,7 +1570,7 @@ function vLogin(){
       <button class="btn b lg full" id="lg-go">Se connecter</button>
       <div id="lg-fb" role="status"></div>
       <p class="lg-aide">Pas encore d'accès ? Un administrateur le crée dans Gestion, à la page Utilisateurs.</p>
-      ${DISTRIVIA_BASE.basculeConnexion()}
+      ${DISTRIVIA_BASE.bascule()}
     </div></div>
   </div>`;
 }
@@ -1591,6 +1594,7 @@ function bindLogin(){
   el("lg-pass").onkeydown = e=>{ if(e.key==="Enter") go(); };
 }
 function logout(){
+  DISTRIVIA_BASE.autoriser(false);
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
   session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
@@ -1710,6 +1714,7 @@ function render(){
   claudeSync(); assistantSync(); if(window.DistriviaPannesSuivi) DistriviaPannesSuivi.synchroniser();
   const root=el("root");
   if(!session){ root.innerHTML=vLogin(); bindLogin(); return; }
+  DISTRIVIA_BASE.autoriser(wsPeut("essais")); const base=DISTRIVIA_BASE.bascule();
   if(isMobile()){ return renderMobile(); }
   root.innerHTML = `
   <div class="shell">
@@ -1726,8 +1731,8 @@ function render(){
           <button id="sound-toggle">${icon(soundOn?'soundon':'soundoff',16)} ${soundOn?"Couper le son":"Activer le son"}</button>
           <button id="notif-toggle">${icon('bell',16)} ${notifOn?"Couper les notifications":"Activer les notifications"}</button>
           <hr>
-          <div class="sm-base" onclick="event.stopPropagation()"><b>Base ouverte</b>${DISTRIVIA_BASE.bascule()}</div>
-          <hr>
+          ${base?`<div class="sm-base" onclick="event.stopPropagation()"><b>Base ouverte</b>${base}</div>
+          <hr>`:""}
           <button onclick="logout()">${icon('logout',16)} Se déconnecter</button>
         </div>
       </div>
@@ -1899,7 +1904,7 @@ function openMobileMenu(){
       ${Object.entries(STATUS).map(([k,v])=>`<button class="m-status ${myStatus===k?'on':''}" data-mstatus="${k}"><span class="dot ${k}"></span>${v}</button>`).join("")}
     </div>
     ${NAV_GROUPES.map(([titre,ids])=>{ const L=ids.filter(id=>id!=="home" && wsVoit(id)); return L.length?`<div class="m-sheet-sec">${titre||"Au quotidien"}</div><div class="m-sheet-list">${L.map(id=>{ const n=NAV.find(x=>x[0]===id), b=mBadge(id); return `<button class="m-sheet-item" data-mgo2="${id}">${icon(n[2],19)}<span style="flex:1">${n[1]}</span>${b>0?`<span class="badge">${b}</span>`:""}</button>`; }).join("")}</div>`:""; }).join("")}
-    <div class="m-sheet-sec">Base ouverte</div>${DISTRIVIA_BASE.bascule()}
+    ${DISTRIVIA_BASE.bascule()?`<div class="m-sheet-sec">Base ouverte</div>${DISTRIVIA_BASE.bascule()}`:""}
     <div class="m-sheet-sec">Réglages</div>
     <div class="m-sheet-list">
       <button class="m-sheet-item" id="m-theme">${icon(theme==='dark'?'moon':'sun',18)} <span style="flex:1">Mode ${theme==='dark'?'clair':'sombre'}</span></button>
