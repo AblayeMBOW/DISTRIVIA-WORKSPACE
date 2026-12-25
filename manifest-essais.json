@@ -1,0 +1,32 @@
+{
+  "name": "ESSAIS — DISTRIVIA Workspace",
+  "short_name": "ESSAIS Workspace",
+  "description": "Espace de travail interne de l'équipe DISTRIVIA",
+  "start_url": "./?base=essais",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0F2A4A",
+  "theme_color": "#8C6A1E",
+  "icons": [
+    {
+      "src": "icon-ws-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-ws-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-ws-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "./?base=essais"
+}
