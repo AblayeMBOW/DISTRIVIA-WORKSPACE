@@ -878,6 +878,7 @@ td.num,th.num{white-space:nowrap;}
 <link rel="stylesheet" href="design/habillage.css">
 <link rel="stylesheet" href="suivi/suivi.css">
 <link rel="stylesheet" href="suivi/planning.css">
+<link rel="stylesheet" href="recherche/recherche.css">
 </head>
 <body>
 <div id="root"></div>
@@ -919,6 +920,8 @@ td.num,th.num{white-space:nowrap;}
 <script src="suivi/rappels.js"></script>
 <script src="suivi/projets.js"></script>
 <script src="suivi/planning.js"></script>
+<script src="recherche/recherche.js"></script>
+<script src="recherche/nouveautes.js"></script>
 <script>
 
 /* ===== Garde universelle anti double-clic (anti-doublon) =====
@@ -1344,7 +1347,7 @@ async function wsDelete(coll, id){ if(!FB_OK) return; await fbReady(); const a=H
 let presenceTimer = null;
 async function beat(){
   if(!FB_OK || !session) return;
-  try{ await fdb.collection("ws_presence").doc(String(session.userId)).set({ userId:session.userId, name:session.name, at:nowISO(), status:myStatus }, { merge:true }); }catch(e){}
+  try{ await fdb.collection("ws_presence").doc(String(session.userId)).set({ userId:session.userId, name:session.name, at:nowISO(), status:myStatus, ...NV.presence() }, { merge:true }); }catch(e){}
 }
 function startPresence(){ beat(); clearInterval(presenceTimer); presenceTimer=setInterval(beat, 60000); }
 
@@ -1373,7 +1376,7 @@ function attachListeners(){
   listenWs("ws_expenses", rows=>{ wsExpenses=rows; if(view==="expenses"||view==="home"||view==="feed") renderMain(); updateBadges(); });
   listenWs("portal_orders", rows=>{ webOrdersW=rows; if(view==="home"||view==="feed") renderMain(); });
   listenWs("portal_devis", rows=>{ webDevisW=rows; if(view==="home"||view==="feed") renderMain(); });
-  listenWs("ws_presence", rows=>{ wsPresence={}; rows.forEach(r=>wsPresence[r.userId]={at:r.at,status:r.status||"available",saisie:r.saisie||null}); if(view==="team") renderMain(); else if(view==="messages") MG.maj(); });
+  listenWs("ws_presence", rows=>{ wsPresence={}; rows.forEach(r=>wsPresence[r.userId]={at:r.at,status:r.status||"available",saisie:r.saisie||null}); NV.recevoir(rows); if(view==="team") renderMain(); else if(view==="messages") MG.maj(); });
   // Messages / réclamations clients venant du portail (portal_threads)
   let firstThreads=true;
   listenWs("portal_threads", rows=>{
@@ -1458,12 +1461,12 @@ function logout(){
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
   session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
-  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); PL.oublier(); render();
+  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); PL.oublier(); RU.oublier(); NV.oublier(); render();
 }
 window.logout=logout;
 async function afterLogin(){
   render();
-  startPresence();
+  NV.arriver().catch(()=>{}).then(()=>{ if(session) startPresence(); });       // lit la dernière visite avant que la présence ne l'écrase
   attachListeners();
   // recharge Gestion en arrière-plan pour les notifications (stock, commandes…)
   loadGestion().then(()=>{ if(["home","notifications","calendar"].includes(view)) renderMain(); else if(view==="messages") MG.maj(); });
@@ -1722,7 +1725,7 @@ function renderMobile(){
 }
 function vMobileHome(){
   return `<div class="m-hero"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}${ART.bande()}</div>
-  <div class="m-corps">${tuiles()}${RP.panneau()}${pTaches(4)}${pValider()}${PJ.panneau()}${wsAlertsPanel(4)}${pAnnonces()}${pObjectifs()}${pActivite(4)}</div>`;
+  <div class="m-corps">${NV.panneau()}${tuiles()}${RP.panneau()}${pTaches(4)}${pValider()}${PJ.panneau()}${wsAlertsPanel(4)}${pAnnonces()}${pObjectifs()}${pActivite(4)}</div>`;
 }
 function bindMobileHome(){ bindHomeQuick(); }
 /* Téléphone : dans les e-mails, les clients et la base de connaissances, la flèche ramène d'abord à la liste */
@@ -1777,50 +1780,8 @@ function openMobileMenu(){
 let _wasMobile = null;
 window.addEventListener("resize", ()=>{ const m=isMobile(); if(_wasMobile===null) _wasMobile=m; if(m!==_wasMobile){ _wasMobile=m; if(session) render(); } });
 
-/* ============ RECHERCHE GLOBALE (K) ============ */
-function openCmdK(){
-  el("modal").innerHTML=`<div class="cmdk-bg" id="cmdk-bg"><div class="cmdk">
-    <div class="cmdk-in">${icon('search',18)}<input id="cmdk-input" placeholder="Rechercher messages, tâches, clients, collègues…" autocomplete="off"></div>
-    <div class="cmdk-res" id="cmdk-res"></div>
-  </div></div>`;
-  el("cmdk-bg").onclick=e=>{ if(e.target.id==="cmdk-bg") closeModal(); };
-  const inp=el("cmdk-input"); inp.focus();
-  inp.oninput=()=> renderCmdK(inp.value.trim());
-  renderCmdK("");
-}
-function renderCmdK(q){
-  const res=el("cmdk-res"); if(!res) return;
-  const ql=q.toLowerCase();
-  if(!ql){ res.innerHTML=`<div class="cmdk-sec">Accès rapide</div>`+NAV.filter(n=>wsVoit(n[0])).map(n=>`<div class="cmdk-item" data-cmd="nav:${n[0]}"><span class="ci">${icon(n[2],16)}</span><span class="ct">${n[1]}</span></div>`).join(""); bindCmdK(); return; }
-  const out=[];
-  // collègues
-  users.filter(u=>u.active!==false && u.name.toLowerCase().includes(ql)).slice(0,4).forEach(u=> out.push({sec:"Collègues", ic:"users", t:u.name, m:u.role==="admin"?"Admin":"Employé", cmd:"dm:"+u.id}));
-  // tâches
-  wsTasks.filter(tk=> (tk.title||"").toLowerCase().includes(ql)).slice(0,5).forEach(tk=> out.push({sec:"Tâches", ic:"task", t:tk.title, m:userName(tk.assignee)+" · "+(tk.status==="done"?"terminé":tk.status==="doing"?"en cours":"à faire"), cmd:"nav:tasks"}));
-  PJ.tous().filter(p=> (p.title||"").toLowerCase().includes(ql)).slice(0,4).forEach(p=> out.push({sec:"Projets", ic:"target", t:p.title, m:PJ.fin(p).toLowerCase(), cmd:"projet:"+p._id}));
-  // clients
-  webThreads.filter(t=> threadName(t).toLowerCase().includes(ql)).slice(0,4).forEach(t=> out.push({sec:"Clients", ic:"inbox", t:threadName(t), m:"conversation client", cmd:"client:"+t._id}));
-  // messages
-  wsMessages.filter(m=> (m.type==="chan"||m.type==="dm") && !m.recalled && (m.text||"").toLowerCase().includes(ql)).slice(0,6).forEach(m=> out.push({sec:"Messages", ic:"chat", t:(m.text||"").slice(0,60), m:userName(m.from)+" · "+(!m.channel?"privé":m.channel.startsWith("obj:")?"dossier":"#"+m.channel), cmd:"msg:"+m._id}));
-  // annonces
-  wsAnnouncements.filter(a=>estAnnonce(a) && ((a.title||"").toLowerCase().includes(ql)||(a.body||"").toLowerCase().includes(ql))).slice(0,3).forEach(a=> out.push({sec:"Annonces", ic:"megaphone", t:a.title, m:"annonce", cmd:"nav:announcements"}));
-  wsAnnouncements.filter(a=>a.type==="wiki" && ((a.title||"").toLowerCase().includes(ql)||(a.body||"").toLowerCase().includes(ql))).slice(0,4).forEach(a=> out.push({sec:"Base de connaissances", ic:"megaphone", t:a.title, m:a.cat||"wiki", cmd:"wiki:"+a._id}));
-  if(!out.length){ res.innerHTML=`<div class="cmdk-item"><span class="ct muted">Aucun résultat pour « ${esc(q)} »</span></div>`; return; }
-  let html="", lastSec="";
-  out.forEach(o=>{ if(o.sec!==lastSec){ html+=`<div class="cmdk-sec">${o.sec}</div>`; lastSec=o.sec; } html+=`<div class="cmdk-item" data-cmd="${o.cmd}"><span class="ci">${icon(o.ic,16)}</span><span class="ct">${esc(o.t)}</span><span class="cm">${esc(o.m)}</span></div>`; });
-  res.innerHTML=html; bindCmdK();
-}
-function bindCmdK(){
-  document.querySelectorAll("#cmdk-res [data-cmd]").forEach(it=> it.onclick=()=>{
-    const cmd=it.dataset.cmd; closeModal();
-    if(cmd.startsWith("nav:")){ view=cmd.slice(4); render(); }
-    else if(cmd.startsWith("dm:")) openDM(+cmd.slice(3));
-    else if(cmd.startsWith("msg:")) MG.voirMessage(cmd.slice(4));
-    else if(cmd.startsWith("client:")){ view="clients"; activeClientThread=cmd.slice(7); render(); }
-    else if(cmd.startsWith("projet:")) PJ.ouvrir(cmd.slice(7));
-    else if(cmd.startsWith("wiki:")){ view="wiki"; activeWiki=cmd.slice(5); render(); }
-  });
-}
+/* ============ RECHERCHE GLOBALE (K) : recherche/recherche.js ============ */
+function openCmdK(){ RU.ouvrir(); }
 function toggleSb(){ sbOpen=!sbOpen; const s=el("sidebar"); if(s) s.classList.toggle("open", sbOpen); }
 window.toggleSb=toggleSb;
 
@@ -1942,7 +1903,7 @@ function pActivite(max){
 }
 function vHome(){
   return `<div class="hm-band"><div class="hm-t"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}</div>${ART.bande()}</div>
-  ${tuiles()}
+  ${NV.panneau()}${tuiles()}
   <div class="hm-g"><div>${RP.panneau()}${pTaches(6)}${pValider()}${webSalesPanel()}${pActivite(6)}</div><div>${wsAlertsPanel(5)}${PJ.panneau()}${pAnnonces()}${pObjectifs()}</div></div>`;
 }
 function goView(v){ view=v; render(); }
@@ -2023,7 +1984,7 @@ function bindHomeQuick(){
   document.querySelectorAll("[data-quickok]").forEach(b=> b.onclick=()=> decideApproval(b.dataset.quickok,"approved"));
   document.querySelectorAll("[data-quickno]").forEach(b=> b.onclick=()=> decideApproval(b.dataset.quickno,"rejected"));
   document.querySelectorAll("[data-htask]").forEach(b=> b.onclick=()=>{ const tk=wsTasks.find(t=>t._id===b.dataset.htask); if(tk) taskDialog(tk); });
-  PJ.brancherPanneau();
+  PJ.brancherPanneau(); NV.brancherPanneau();
   const p=el("hm-pointer"); if(p) p.onclick=pointer; const n=el("hm-tache"); if(n) n.onclick=()=>taskDialog(null);
 }
 
@@ -2435,20 +2396,20 @@ function taskCard(tk){
     </div>
   </div>`;
 }
-function taskDialog(tk, pre){                                  // pre : { due, assignee } proposés pour une nouvelle tâche (planning)
+function taskDialog(tk, pre){                                  // pre : { title, due, assignee, linkOrder } proposés pour une nouvelle tâche (planning, recherche)
   const opts = users.filter(u=>u.active!==false).map(u=>`<option value="${u.id}" ${(tk||pre||{}).assignee===u.id?"selected":""}>${esc(u.name)}</option>`).join("");
   const subs = (tk&&tk.subtasks)||[];
   const comments = (tk&&tk.comments)||[];
   const doneCount = subs.filter(s=>s.done).length;
   openModal(`<div class="row" style="justify-content:space-between"><h3>${tk?"Modifier la tâche":"Nouvelle tâche"}</h3><button class="x" onclick="closeModal()">×</button></div>
     ${tk?TA.bandeau(tk)+`<div class="ta-etat" role="group" aria-label="Statut">${[["todo","À faire"],["doing","En cours"],["done","Terminé"]].map(([k,n])=>`<button type="button" data-tkst="${k}" aria-pressed="${(tk.status||"todo")===k}">${n}</button>`).join("")}</div>`:""}
-    <label>Titre</label><input id="tk-title" value="${tk?esc(tk.title):""}" placeholder="Ex. Préparer la livraison CMD-0042">
+    <label>Titre</label><input id="tk-title" value="${esc((tk||pre||{}).title||"")}" placeholder="Ex. Préparer la livraison CMD-0042">
     <label>Description (facultatif)</label><textarea id="tk-desc" placeholder="Détails…">${tk?esc(tk.desc||""):""}</textarea>
     <div class="grid g2">
       <div><label>Assigné à</label><select id="tk-assignee">${opts}</select></div>
       <div><label>Priorité</label><select id="tk-prio"><option value="low" ${!tk||tk.priority==="low"?"selected":""}>Normal</option><option value="med" ${tk&&tk.priority==="med"?"selected":""}>Moyen</option><option value="high" ${tk&&tk.priority==="high"?"selected":""}>Urgent</option></select></div>
       <div><label>Échéance</label><input type="date" id="tk-due" value="${(tk||pre||{}).due||""}"></div>
-      <div><label>Lien commande (facultatif)</label><input id="tk-link" value="${tk?esc(tk.linkOrder||""):""}" placeholder="Ex. CMD-0042"></div>
+      <div><label>Lien commande (facultatif)</label><input id="tk-link" value="${esc((tk||pre||{}).linkOrder||"")}" placeholder="Ex. CMD-0042"></div>
       ${PJ.choix(tk)}
     </div>
     ${tk?`
