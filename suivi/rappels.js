@@ -156,7 +156,17 @@ const RP = (function(){
     const L = miens().filter(r => jourDe(new Date(quand(r)))<=jourDe(new Date())).slice(0, 4); if(!L.length) return "";
     return `<section class="panel"><h3>Rappels du jour <button class="lien" onclick="goView('rappels')">Tous</button></h3>${L.map(r => `<button class="ln" onclick="goView('rappels')"><i class="prio ${Date.parse(quand(r))<=Date.now()?"high":"low"}"></i><span class="ln-t"><b>${esc(r.text)}</b>${r.from!==session.userId ? `<span>de la part de ${esc(userName(r.from))}</span>` : ""}</span><time class="${Date.parse(quand(r))<=Date.now()?"late":""}">${esc(majus(dire(quand(r))))}</time></button>`).join("")}</section>`;
   }
-  const duCalendrier = () => miens().map(r => ({ date:jourDe(new Date(quand(r))), label:heureDe(new Date(quand(r)))+" "+r.text }));
-  return { recevoir, tachesLues, passer, lire, prochain, dus, nonFaits, vue, brancher, fenetre, panneau, duCalendrier, oublier, creer };
+  /* Planning : chaque passage de mes rappels entre deux jours (AAAA-MM-JJ), répétitions comprises */
+  function occurrences(de, a){
+    const L = [], ajouter = (r, d) => { const k = jourDe(d); if(k>=de && k<=a) L.push({ id:idDe(r), date:k, heure:heureDe(d), text:r.text, r, du:d<=new Date() }); };
+    miens().forEach(r => {
+      const q = new Date(quand(r)), o = new Date(r.at); ajouter(r, q); if(!r.rep) return;
+      const pas = r.rep==="semaine" ? 7 : 1, au = n => { if(r.rep!=="mois") return new Date(o.getFullYear(), o.getMonth(), o.getDate()+n*pas, o.getHours(), o.getMinutes()); const d = new Date(o.getFullYear(), o.getMonth()+n, 1, o.getHours(), o.getMinutes()); d.setDate(Math.min(o.getDate(), new Date(d.getFullYear(), d.getMonth()+1, 0).getDate())); return d; };
+      const apres = q>new Date() ? q : new Date(), ecart = (Date.parse(de+"T00:00:00")-o)/JOUR;                    // les passages manqués ne sont pas inventés
+      for(let n = Math.max(1, Math.floor(ecart/(r.rep==="mois" ? 31 : pas))-1), d; jourDe(d = au(n))<=a; n++) if(d>apres) ajouter(r, d);
+    });
+    return L;
+  }
+  return { recevoir, tachesLues, passer, lire, prochain, dus, nonFaits, vue, brancher, fenetre, panneau, occurrences, oublier, creer };
 })();
 window.RP = RP;
