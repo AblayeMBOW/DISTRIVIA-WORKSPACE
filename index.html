@@ -1053,6 +1053,7 @@ td.num,th.num{white-space:nowrap;}
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="design/dessins.js"></script>
+<script src="base/lecture.js"></script>
 <script src="messagerie/messagerie.js"></script>
 <script src="taches/automatiques.js"></script>
 <script src="suivi/historique.js"></script>
@@ -1400,7 +1401,7 @@ function wsWatchAuth(uid){
   _wsAuthWatch = fauth.onAuthStateChanged(u=>{
     if(!_wsAuthUid || !session) return;
     if(u && u.uid===_wsAuthUid) return;
-    _wsAuthUid = null; session = null; render();
+    _wsAuthUid = null; LB.oublier(); session = null; render();
     const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">Votre session a été fermée ou remplacée dans un autre onglet. Reconnectez-vous.</div>`;
   });
 }
@@ -1433,17 +1434,18 @@ async function loadGestion(){
   if(!FB_OK) return;
   await fbReady();
   // Phase 1 (A-04) : base Gestion découpée en blocs (erp/meta + erp_shards). Ancien document en secours.
-  const meta = await fdb.collection("erp").doc("meta").get();
-  if(meta.exists){
+  // Seuls les blocs écrits depuis la dernière lecture sont demandés (base/lecture.js).
+  let base; try{ base = await LB.lire(); }catch(e){ console.warn("erp:", e); if(!session) throw e; return; }   // à l'ouverture, une lecture refusée ou coupée n'est pas une base vide
+  if(base){
     try{
-      const st = JSON.parse(meta.data().core||"{}");
+      if(base.perimee) return;
+      const st = JSON.parse(base.core);
       const SECTIONS = ["orders","clients","products","suppliers","purchases","expenses","quotes","campaigns","employees","announcements","promos","cashMoves","cashSessions","stockMoves"];
       SECTIONS.forEach(sec=>{ st[sec]=[]; });
-      const sh = await fdb.collection("erp_shards").get();
-      sh.docs.forEach(d=>{ const sec=d.id.slice(0,d.id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ st[sec]=st[sec].concat(JSON.parse(d.data().items||"[]")); }catch(e){} });
+      base.blocs.forEach((items,id)=>{ const sec=id.slice(0,id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ JSON.parse(items).forEach(x=>st[sec].push(x)); }catch(e){} });
       SECTIONS.forEach(sec=>st[sec].sort((a,b)=>(typeof a.id==="number"&&typeof b.id==="number")?a.id-b.id:String(a.id).localeCompare(String(b.id))));
-      users = st.users||[]; const chg = majDroits(); gestionState = filtrerGestion(st); gestionRev = meta.data().rev; if(chg) setTimeout(()=>{ if(session) render(); }, 0);
-    }catch(e){ console.warn("erp:", e); if(e && e.code && !session) throw e; }   // à l'ouverture, une lecture refusée ou coupée n'est pas une base vide
+      users = st.users||[]; const chg = majDroits(); gestionState = filtrerGestion(st); gestionRev = base.rev; if(chg) setTimeout(()=>{ if(session) render(); }, 0);
+    }catch(e){ console.warn("erp:", e); }
     return;
   }
   const snap = await fdb.collection("distrivia").doc("etat").get();
@@ -1596,7 +1598,7 @@ function bindLogin(){
 function logout(){
   DISTRIVIA_BASE.autoriser(false);
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
-  session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
+  LB.oublier(); session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
   listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); PL.oublier(); RU.oublier(); NV.oublier(); render();
 }
