@@ -1054,6 +1054,7 @@ td.num,th.num{white-space:nowrap;}
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="design/dessins.js"></script>
 <script src="base/lecture.js"></script>
+<script src="partage/distrivia-ecoute.js"></script>
 <script src="messagerie/messagerie.js"></script>
 <script src="taches/automatiques.js"></script>
 <script src="suivi/historique.js"></script>
@@ -1401,7 +1402,7 @@ function wsWatchAuth(uid){
   _wsAuthWatch = fauth.onAuthStateChanged(u=>{
     if(!_wsAuthUid || !session) return;
     if(u && u.uid===_wsAuthUid) return;
-    _wsAuthUid = null; LB.oublier(); session = null; render();
+    _wsAuthUid = null; LB.oublier(); ECOUTE.oublier(); session = null; render();
     const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">Votre session a été fermée ou remplacée dans un autre onglet. Reconnectez-vous.</div>`;
   });
 }
@@ -1458,8 +1459,12 @@ async function loadGestion(){
   }
 }
 // Écoute temps réel d'une collection ws_*
+/* Listes qui grandissent sans fin : seuls les documents récents ou à traiter sont relus (partage/distrivia-ecoute.js) */
+const WS_LONGUES = { ws_tasks:{ champ:"created", ouverts:[["status","in",["todo","doing"]]] }, ws_attendance:{ champ:"date", ouverts:[["out","==",null]] },
+  portal_orders:{ champ:"created", ouverts:[["status","in",["new","confirmed"]]] }, portal_devis:{ champ:"created", ouverts:[["status","==","new"]] }, portal_threads:{ champ:"updated", ouverts:[["unreadForAdmin","==",true]] } };
 function listenWs(coll, cb){
   if(!FB_OK) return ()=>{};
+  if(WS_LONGUES[coll]) return ECOUTE.ecouter(fdb, coll, WS_LONGUES[coll], cb, err=>console.warn("listen "+coll+":", err && err.code));
   return fdb.collection(coll).onSnapshot(snap=>{
     cb(snap.docs.map(d=>({ _id:d.id, ...d.data() })));
   }, err=>console.warn("listen "+coll+":", err && err.code));
@@ -1602,7 +1607,7 @@ function bindLogin(){
 function logout(){
   DISTRIVIA_BASE.autoriser(false);
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
-  LB.oublier(); session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
+  LB.oublier(); ECOUTE.oublier(); session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
   listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); PL.oublier(); RU.oublier(); NV.oublier(); render();
 }
