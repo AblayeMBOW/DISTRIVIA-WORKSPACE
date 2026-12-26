@@ -1442,7 +1442,11 @@ async function loadGestion(){
       const st = JSON.parse(base.core);
       const SECTIONS = ["orders","clients","products","suppliers","purchases","expenses","quotes","campaigns","employees","announcements","promos","cashMoves","cashSessions","stockMoves"];
       SECTIONS.forEach(sec=>{ st[sec]=[]; });
-      base.blocs.forEach((items,id)=>{ const sec=id.slice(0,id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ JSON.parse(items).forEach(x=>st[sec].push(x)); }catch(e){} });
+      // Gros blocs d'anciennes opérations (« orders.a… ») d'abord : si un petit bloc contient aussi l'une d'elles, il est plus récent et fait foi.
+      const gros=id=>/^\w+\.a\d/.test(id), vus={}; SECTIONS.forEach(sec=>{ vus[sec]=new Map(); });
+      const lireBloc=(items,id)=>{ const sec=id.slice(0,id.indexOf(".")); if(!SECTIONS.includes(sec)) return; try{ JSON.parse(items).forEach(x=>vus[sec].set(x&&x.id!=null?x.id:Symbol(), x)); }catch(e){} };
+      base.blocs.forEach((items,id)=>{ if(gros(id)) lireBloc(items,id); }); base.blocs.forEach((items,id)=>{ if(!gros(id)) lireBloc(items,id); });
+      SECTIONS.forEach(sec=>{ vus[sec].forEach(x=>st[sec].push(x)); });
       SECTIONS.forEach(sec=>st[sec].sort((a,b)=>(typeof a.id==="number"&&typeof b.id==="number")?a.id-b.id:String(a.id).localeCompare(String(b.id))));
       users = st.users||[]; const chg = majDroits(); gestionState = filtrerGestion(st); gestionRev = base.rev; if(chg) setTimeout(()=>{ if(session) render(); }, 0);
     }catch(e){ console.warn("erp:", e); }
