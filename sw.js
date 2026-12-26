@@ -2,7 +2,7 @@
    Cache propre à cette application (les 3 apps partagent le même domaine github.io).
    Réseau d'abord : chaque déploiement est servi immédiatement ; le cache ne sert qu'hors connexion.
    Pour forcer une mise à jour sur tous les appareils : changer VERSION. */
-const VERSION = "2026-12-25-10";
+const VERSION = "2026-12-25-11";
 const PREFIX = "distrivia-workspace-";
 const CACHE = PREFIX + VERSION;
 // bibliothèques externes à version figée (Firebase, graphiques, PDF, Excel) : gardées après la première visite, pour que
@@ -10,7 +10,7 @@ const CACHE = PREFIX + VERSION;
 const EXT = /^https:\/\/(www\.gstatic\.com\/firebasejs\/|cdnjs\.cloudflare\.com\/ajax\/libs\/)/, EXT_CACHE = PREFIX + "bibliotheques-1";
 const ATTENTE_PAGE = 8000;   // serveur muet : la dernière version connue s'affiche après ce délai
 const LEGACY = ["distrivia-ws-v1", "distrivia-ws-v2"];   // ancien cache partagé entre les 3 apps
-const SHELL = ["./", "index.html", "manifest.json", "manifest-essais.json", "partage/distrivia-pannes.js", "partage/distrivia-pannes-suivi.js", "base/lecture.js", "messagerie/messagerie.js", "messagerie/messagerie.css", "taches/automatiques.js", "taches/automatiques.css", "design/dessins.js", "design/habillage.css", "suivi/historique.js", "suivi/rappels.js", "suivi/projets.js", "suivi/suivi.css", "suivi/planning.js", "suivi/planning.css", "recherche/recherche.js", "recherche/nouveautes.js", "recherche/recherche.css"];
+const SHELL = ["./", "index.html", "manifest.json", "manifest-essais.json", "partage/distrivia-pannes.js", "partage/distrivia-pannes-suivi.js", "partage/distrivia-ecoute.js", "base/lecture.js", "messagerie/messagerie.js", "messagerie/messagerie.css", "taches/automatiques.js", "taches/automatiques.css", "design/dessins.js", "design/habillage.css", "suivi/historique.js", "suivi/rappels.js", "suivi/projets.js", "suivi/suivi.css", "suivi/planning.js", "suivi/planning.css", "recherche/recherche.js", "recherche/nouveautes.js", "recherche/recherche.css"];
 
 self.addEventListener("install", e => {
   self.skipWaiting();
