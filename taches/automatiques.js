@@ -324,6 +324,8 @@ const TA = (function(){
   }
   const responsableParDefaut = () => (actifs().filter(u => u.role==="admin").sort((x,y) => x.id-y.id)[0]||{}).id;
 
-  return { recevoir, refiltrer, oublier, signaler, passer, situations, estAuto, raison, marque, bandeau, brancherFiche, ignorer, peutIgnorer, fenetreReglages, reglage, estLitige:t => RX_LITIGE.test(sansAccent(t)) };
+  /* L'état seul, sans le titre : une tâche masquée compte dans les promesses du point d'équipe sans être montrée */
+  const etat = id => { const t = brut.find(x => idDe(x)===id); return t ? t.status : null; };
+  return { recevoir, etat, refiltrer, oublier, signaler, passer, situations, estAuto, raison, marque, bandeau, brancherFiche, ignorer, peutIgnorer, fenetreReglages, reglage, estLitige:t => RX_LITIGE.test(sansAccent(t)) };
 })();
 window.TA = TA;
