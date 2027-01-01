@@ -83,6 +83,7 @@ const NV = (function(){
       if(a.type==="decision" && a.author!==moi && neuf(a.created)) add({ g:"equipe", p:2, ic:"scale", t:`Décision : <b>${esc(a.title)}</b>`, s:"Par "+esc(userName(a.author)), d:ms(a.created), ouvrir:() => { decFilter = "toutes"; goView("decisions"); RU.viser(a.title); } });
       if(a.type==="projet" && a.author!==moi && neuf(a.created)) add({ g:"equipe", p:3, ic:"target", t:`Nouveau projet : <b>${esc(a.title)}</b>`, s:"Par "+esc(userName(a.author)), d:ms(a.created), ouvrir:() => PJ.ouvrir(a._id) });
       if(a.type==="projet" && a.status==="termine" && neuf(a.closedAt)) add({ g:"equipe", p:3, ic:"check", ton:"bien", t:`Projet terminé : <b>${esc(a.title)}</b>`, s:"", d:ms(a.closedAt), ouvrir:() => PJ.ouvrir(a._id) });
+      if(a.type==="point" && a.statut==="fini" && a.jour===today() && (a.direct||{}).par!==moi && neuf(a.fin)) add({ g:"equipe", p:2, ic:"screen", t:"<b>Point d'équipe terminé</b>, le compte rendu est prêt", s:esc(PE.enTete(PE.resume(a))), d:ms(a.fin), ouvrir:() => goView("point") });
       if(a.type==="wiki" && a.author!==moi && neuf(a.created)) add({ g:"equipe", p:5, ic:"book", t:`Nouvelle page : <b>${esc(a.title)}</b>`, s:"Par "+esc(userName(a.author)), d:ms(a.created), ouvrir:() => { wikiCat = "Toutes"; activeWiki = a._id; goView("wiki"); } });
     });
     const T = wsTasks.filter(t => t.status==="done" && neuf(t.doneAt) && t.doneBy && t.doneBy!==moi), M = T.filter(t => t.creator===moi), R = T.filter(t => t.creator!==moi);

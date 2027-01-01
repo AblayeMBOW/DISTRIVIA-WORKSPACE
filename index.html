@@ -1006,6 +1006,7 @@ td.num,th.num{white-space:nowrap;}
 <link rel="stylesheet" href="suivi/suivi.css">
 <link rel="stylesheet" href="suivi/planning.css">
 <link rel="stylesheet" href="recherche/recherche.css">
+<link rel="stylesheet" href="point/point.css">
 </head>
 <body>
 <div id="root"></div>
@@ -1061,6 +1062,7 @@ td.num,th.num{white-space:nowrap;}
 <script src="suivi/rappels.js"></script>
 <script src="suivi/projets.js"></script>
 <script src="suivi/planning.js"></script>
+<script src="point/point.js"></script>
 <script src="recherche/recherche.js"></script>
 <script src="recherche/nouveautes.js"></script>
 <script src="partage/distrivia-pannes-suivi.js"></script>
@@ -1402,7 +1404,7 @@ function wsWatchAuth(uid){
   _wsAuthWatch = fauth.onAuthStateChanged(u=>{
     if(!_wsAuthUid || !session) return;
     if(u && u.uid===_wsAuthUid) return;
-    _wsAuthUid = null; LB.oublier(); ECOUTE.oublier(); session = null; render();
+    _wsAuthUid = null; LB.oublier(); ECOUTE.oublier(); PE.oublier(); session = null; render();
     const fb=el("lg-fb"); if(fb) fb.innerHTML=`<div class="err">Votre session a été fermée ou remplacée dans un autre onglet. Reconnectez-vous.</div>`;
   });
 }
@@ -1418,7 +1420,7 @@ function userById(id){ return users.find(u=>u.id===id); }
    rechargement (au plus toutes les 3 s) puis rafraîchissement des écrans qui lisent Gestion. */
 let _gWatch=null, _gTimer=null, _gRev=null;
 let gestionRev=null;                                          // révision de la base Gestion gardée en mémoire (tâches automatiques)
-const GESTION_VIEWS=["calendar","home","notifications","deliveries","expenses","crm","dashboard","objectives"];
+const GESTION_VIEWS=["calendar","point","home","notifications","deliveries","expenses","crm","dashboard","objectives"];
 function watchGestion(){
   if(_gWatch || !FB_OK || typeof fdb==="undefined") return;
   try{
@@ -1513,10 +1515,10 @@ function attachListeners(){
     else if(view==="email"||view==="home") renderMain();
     updateBadges();
   });
-  listenWs("ws_tasks", rows=>{ wsTasks=TA.recevoir(rows); RP.tachesLues(); if(view==="tasks"||view==="projects"||view==="home"||view==="feed"||view==="calendar"||view==="performance") renderMain(); else if(view==="messages") MG.maj(); updateBadges(); });
+  listenWs("ws_tasks", rows=>{ wsTasks=TA.recevoir(rows); RP.tachesLues(); if(view==="tasks"||view==="projects"||view==="home"||view==="feed"||view==="calendar"||view==="performance"||view==="point") renderMain(); else if(view==="messages") MG.maj(); updateBadges(); PE.recevoir(); });
   listenWs("ws_approvals", rows=>{ wsApprovals=rows; if(view==="approvals"||view==="home"||view==="feed") renderMain(); updateBadges(); });
-  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; TA.signaler("annonces"); if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions","projects","tasks"].includes(view)) renderMain(); updateBadges(); });
-  listenWs("ws_leave", rows=>{ wsLeave=rows; TA.signaler("conges"); if(view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
+  listenWs("ws_announcements", rows=>{ wsAnnouncements=rows; TA.signaler("annonces"); if(["announcements","home","feed","meeting","calendar","wiki","crm","deliveries","decisions","projects","tasks","point"].includes(view)) renderMain(); updateBadges(); PE.recevoir(); });
+  listenWs("ws_leave", rows=>{ wsLeave=rows; TA.signaler("conges"); if(view==="point"||view==="leave"||view==="home"||view==="feed"||view==="calendar") renderMain(); updateBadges(); });
   listenWs("ws_objectives", rows=>{ wsObjectives=rows; if(view==="objectives"||view==="home"||view==="feed") renderMain(); });
   listenWs("ws_attendance", rows=>{ wsAttendance=rows; if(view==="attendance"||view==="home"||view==="team") renderMain(); });
   listenWs("ws_expenses", rows=>{ wsExpenses=rows; if(view==="expenses"||view==="home"||view==="feed") renderMain(); updateBadges(); });
@@ -1609,7 +1611,7 @@ function logout(){
   if(_wsStaffStop){ _wsStaffStop(); _wsStaffStop=null; }
   LB.oublier(); ECOUTE.oublier(); session=null; gestionState=null; expFilter="me"; try{ localStorage.removeItem("distrivia-ws-session"); }catch(e){}
   try{ if(fauth) fauth.signOut(); }catch(e){}
-  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); PL.oublier(); RU.oublier(); NV.oublier(); render();
+  listenersAttached=false; clearInterval(presenceTimer); TA.oublier(); HA.oublier(); RP.oublier(); PJ.oublier(); PL.oublier(); RU.oublier(); NV.oublier(); PE.oublier(); render();
 }
 window.logout=logout;
 async function afterLogin(){
@@ -1617,7 +1619,7 @@ async function afterLogin(){
   NV.arriver().catch(()=>{}).then(()=>{ if(session) startPresence(); });       // lit la dernière visite avant que la présence ne l'écrase
   attachListeners();
   // recharge Gestion en arrière-plan pour les notifications (stock, commandes…)
-  loadGestion().then(()=>{ if(["home","notifications","calendar"].includes(view)) renderMain(); else if(view==="messages") MG.maj(); });
+  loadGestion().then(()=>{ if(["home","notifications","calendar","point"].includes(view)) renderMain(); else if(view==="messages") MG.maj(); });
   watchGestion();
   window.addEventListener("beforeunload", ()=>{ /* présence expirera d'elle-même */ });
 }
@@ -1687,6 +1689,7 @@ const NAV = [
   ["rappels","Rappels","clock"],
   ["deliveries","Livraisons","truck"],
   ["calendar","Planning","calendar"],
+  ["point","Point d'équipe","screen"],
   ["wiki","Base de connaissances","book"],
   ["decisions","Registre des décisions","scale"],
   ["approvals","Validations","approve"],
@@ -1703,13 +1706,13 @@ const NAV = [
 ];
 /* Menu rangé par usage (les notifications sont derrière la cloche) */
 const NAV_GROUPES = [
-  ["", ["home","tasks","projects","rappels","messages","email","calendar"]],
+  ["", ["home","point","tasks","projects","rappels","messages","email","calendar"]],
   ["Clients", ["clients","crm","deliveries"]],
   ["Pilotage", ["dashboard","feed","objectives","performance","historique","pannes"]],
   ["Équipe", ["team","meeting","announcements","approvals","leave","attendance","expenses"]],
   ["Documents", ["wiki","decisions"]],
 ];
-const VIEW_TITLES = {projects:"Projets",rappels:"Rappels",historique:"Historique des actions",pannes:"Pannes",decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Planning d'équipe",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
+const VIEW_TITLES = {point:"Point d'équipe",projects:"Projets",rappels:"Rappels",historique:"Historique des actions",pannes:"Pannes",decisions:"Registre des décisions",home:"Accueil",feed:"Fil d'activité",dashboard:"Tableau de bord",messages:"Messagerie",email:"Email",clients:"Messages clients",crm:"Relances clients",meeting:"Salle de réunion",tasks:"Tâches",deliveries:"Livraisons",calendar:"Planning d'équipe",wiki:"Base de connaissances",approvals:"Validations",announcements:"Annonces",objectives:"Objectifs",performance:"Performance",leave:"Congés",attendance:"Pointage",expenses:"Notes de frais",team:"Annuaire",notifications:"Notifications"};
 
 const _UA_MOBILE = /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(navigator.userAgent||"");
 function isMobile(){
@@ -1880,7 +1883,7 @@ function renderMobile(){
 }
 function vMobileHome(){
   return `<div class="m-hero"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}${ART.bande()}</div>
-  <div class="m-corps">${NV.panneau()}${tuiles()}${RP.panneau()}${pTaches(4)}${pValider()}${PJ.panneau()}${wsAlertsPanel(4)}${pAnnonces()}${pObjectifs()}${pActivite(4)}</div>`;
+  <div class="m-corps">${PE.panneau()}${NV.panneau()}${tuiles()}${RP.panneau()}${pTaches(4)}${pValider()}${PJ.panneau()}${wsAlertsPanel(4)}${pAnnonces()}${pObjectifs()}${pActivite(4)}</div>`;
 }
 function bindMobileHome(){ bindHomeQuick(); }
 /* Téléphone : dans les e-mails, les clients et la base de connaissances, la flèche ramène d'abord à la liste */
@@ -1969,6 +1972,7 @@ function renderMain(){
   else if(view==="rappels") garderSaisie(c, ()=>{ c.innerHTML=RP.vue(); RP.brancher(); });
   else if(view==="historique"){ c.innerHTML=HA.vue(); HA.brancher(); }
   else if(view==="pannes"){ if(!window.DistriviaPannesSuivi) c.innerHTML=`<div class="panel"><p class="empty">Le suivi des pannes n'a pas pu être chargé. Rechargez la page.</p></div>`; else { c.innerHTML=DistriviaPannesSuivi.vue(); DistriviaPannesSuivi.brancher(); } }
+  else if(view==="point") garderSaisie(c, ()=>{ c.innerHTML=PE.vue(); PE.brancher(); });
   else if(view==="calendar"){ if(!PL.occupe()) garderSaisie(c, ()=>{ c.innerHTML=PL.vue(); PL.brancher(); }); }
   else if(view==="performance"){ c.innerHTML=vPerformance(); }
   else if(view==="approvals"){ c.innerHTML=vApprovals(); bindApprovals(); }
@@ -1979,6 +1983,7 @@ function renderMain(){
   else if(view==="expenses"){ c.innerHTML=vExpenses(); bindExpenses(); }
   else if(view==="team"){ c.innerHTML=vTeam(); }
   else if(view==="notifications") c.innerHTML=vNotifications();
+  PE.pastille();
   RP.passer();                                                       // met aussi les compteurs à jour
   if(isMobile() && view!=="home" && view!=="messages") adapterMobile(c);
 }
@@ -2060,7 +2065,7 @@ function pActivite(max){
 }
 function vHome(){
   return `<div class="hm-band"><div class="hm-t"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}</div>${ART.bande()}</div>
-  ${NV.panneau()}${tuiles()}
+  ${PE.panneau()}${NV.panneau()}${tuiles()}
   <div class="hm-g"><div>${RP.panneau()}${pTaches(6)}${pValider()}${webSalesPanel()}${pActivite(6)}</div><div>${wsAlertsPanel(5)}${PJ.panneau()}${pAnnonces()}${pObjectifs()}</div></div>`;
 }
 function goView(v){ view=v; render(); }
@@ -2141,7 +2146,7 @@ function bindHomeQuick(){
   document.querySelectorAll("[data-quickok]").forEach(b=> b.onclick=()=> decideApproval(b.dataset.quickok,"approved"));
   document.querySelectorAll("[data-quickno]").forEach(b=> b.onclick=()=> decideApproval(b.dataset.quickno,"rejected"));
   document.querySelectorAll("[data-htask]").forEach(b=> b.onclick=()=>{ const tk=wsTasks.find(t=>t._id===b.dataset.htask); if(tk) taskDialog(tk); });
-  PJ.brancherPanneau(); NV.brancherPanneau();
+  PJ.brancherPanneau(); NV.brancherPanneau(); PE.brancherPanneau();
   const p=el("hm-pointer"); if(p) p.onclick=pointer; const n=el("hm-tache"); if(n) n.onclick=()=>taskDialog(null);
 }
 
