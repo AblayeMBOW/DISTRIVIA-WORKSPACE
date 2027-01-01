@@ -121,7 +121,7 @@ const PE = (function(){
   const enTete = a => [duree(a) ? pl(duree(a), "minute") : "", pl((a.mots||[]).length, "mot écrit", "mots écrits"), a.total ? `${a.tenus} engagement${a.tenus>1 ? "s" : ""} tenu${a.tenus>1 ? "s" : ""} sur ${a.total}` : "", a.bravos ? pl(a.bravos, "bravo") : ""].filter(Boolean).join(", ");
   function compteRendu(p){
     const a = resume(p); return `<section class="panel pe-cr"><h3>${icon("check", 17)} Compte rendu du jour</h3><p class="muted">${esc(enTete(a))}.</p>${lignesResume(a)||`<p>Rien n'a été décidé ni confié pendant ce point.</p>`}
-      <div class="row pe-ok"><button class="btn ghost" id="pe-rouvrir">Rouvrir le point</button><button class="btn ghost" id="pe-copier">Copier</button><button class="btn" id="pe-envoi" ${p.envoye ? "disabled" : ""}>${icon("send", 15)} ${p.envoye ? "Envoyé dans #général" : "Envoyer dans #général"}</button></div></section>`;
+      <div class="row pe-ok"><button class="btn ghost" id="pe-rouvrir">Rouvrir le point</button><button class="btn ghost" id="pe-copier">Copier</button><button class="btn ${p.envoye ? "ghost" : ""}" id="pe-envoi" ${p.envoye ? "disabled" : ""}>${icon("send", 15)} ${p.envoye ? "Envoyé dans #général" : "Envoyer dans #général"}</button></div></section>`;
   }
   function texteResume(p){
     const a = resume(p), L = ["Point d'équipe du "+jourLong(p.jour), majus(enTete(a))+"."], S = new Set(a.suites.map(s => s.de));
