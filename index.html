@@ -2023,7 +2023,7 @@ function webSalesPanel(){
 }
 
 /* ============ ACCUEIL (mêmes blocs sur ordinateur et téléphone) ============ */
-function salut(){ const h=new Date().getHours(); return h<12?"Bonjour":h<18?"Bon après-midi":"Bonsoir"; }
+function salut(){ const h=new Date().getHours(); return h<5?"Bonsoir":h<12?"Bonjour":h<18?"Bon après-midi":"Bonsoir"; }
 const mesTachesEnCours = () => wsTasks.filter(tk=>tk.assignee===session.userId && tk.status!=="done").sort((a,b)=>(a.due||"9")<(b.due||"9")?-1:1);
 const aValider = () => wsApprovals.filter(a=>a.status==="pending" && a.requester!==session.userId && (isAdmin()||a.approver===session.userId));
 function resumeJour(){
