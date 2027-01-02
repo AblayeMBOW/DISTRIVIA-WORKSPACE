@@ -159,8 +159,8 @@ const MG = (function(){
     return c;
   }
   function resume(o, T){
-    const c=commandeA(o, T), st=DistriviaCalcul.deliveryState(c), O=somme(DistriviaCalcul.orderedQty(c)), S=somme(DistriviaCalcul.shippedQty(c)), e=ETAT_CMD[st]||[st,"neutre"];
-    return { st, nom:e[0], ton:e[1], total:O, livre:S, du:voitMontants() && c.status!=="cancelled" ? DistriviaCalcul.orderDue(c) : null, montant:voitMontants() ? DistriviaCalcul.orderTotal(c) : null, c };
+    const c=commandeA(o, T), st=DistriviaCalcul.deliveryState(c), N=DistriviaCalcul.deliveryCount(c), e=ETAT_CMD[st]||[st,"neutre"];
+    return { st, nom:e[0], ton:e[1], total:N.total, livre:N.done, part:String(N.done+"/"+N.total).replace(/\./g, ","), du:voitMontants() && c.status!=="cancelled" ? DistriviaCalcul.orderDue(c) : null, montant:voitMontants() ? DistriviaCalcul.orderTotal(c) : null, c };
   }
   const puce = (nom, ton) => `<span class="mg-puce ${ton}">${esc(nom)}</span>`;
   function ouvertesDe(cid){ return ((gestionState||{}).orders||[]).filter(o => String(o.clientId)===String(cid) && o.status!=="cancelled" && (!o.delivered || (voitMontants() && DistriviaCalcul.orderDue(o)>0))); }
@@ -171,7 +171,7 @@ const MG = (function(){
     let l1="", l2="";
     if(r.k==="cmd"){
       const a=resume(o, T), avant=resume(o, ms(m.created));
-      l1=puce(a.nom, a.ton); l2=`${a.livre}/${a.total} livrés`+(a.du!==null ? (a.du>0 ? " · reste "+F(a.du) : " · payée") : "");
+      l1=puce(a.nom, a.ton); l2=`${a.part} livrés`+(a.du!==null ? (a.du>0 ? " · reste "+F(a.du) : " · payée") : "");
       if(T===null && avant.st!==a.st) l2+=`<span class="mg-avant">${esc(avant.nom)} quand ce message a été écrit</span>`;
       return `<button class="mg-carte" data-a="aller" data-cle="chan:obj:cmd:${esc(o.id)}"><span class="mg-carte-ic">${ic("box",17)}</span><span class="mg-carte-t"><b>${esc(o.num)}</b> ${esc(clientDe(o))}<i>${l2}</i></span>${l1}</button>`;
     }
@@ -479,7 +479,7 @@ const MG = (function(){
       const x=resume(o, T), c=x.c, reste=DistriviaCalcul.remainingQty(c), rang={ a_preparer:0, preparee:1, reportee:1, echouee:2, expediee:2, partielle:2, livree:3, retournee:3 }[x.st];
       h=`<div class="mg-f-h"><b>${esc(o.num)}</b>${puce(x.nom, x.ton)}</div><button class="mg-lien" data-a="aller" data-cle="chan:obj:cli:${esc(o.clientId)}">${esc(clientDe(o))}</button>
         ${rang===undefined?"":`<div class="mg-etapes" aria-label="Étape : ${esc(x.nom)}">${["À préparer","Préparée","En livraison","Livrée"].map((n,i) => `<span class="${i<=rang?"passee":""}">${n}</span>`).join("")}</div>`}
-        ${ligne("Articles livrés", x.livre+" / "+x.total)}${x.montant!==null?ligne("Montant", F(x.montant))+ligne("Reste à payer", x.du>0?F(x.du):"Payée"):""}${(c.dlv||{}).driver?ligne("Livreur", esc(c.dlv.driver)):""}${(c.dlv||{}).planned && !c.delivered?ligne("Prévue le", frDate(c.dlv.planned)):""}
+        ${ligne("Articles livrés", x.part.replace("/", " / "))}${x.montant!==null?ligne("Montant", F(x.montant))+ligne("Reste à payer", x.du>0?F(x.du):"Payée"):""}${(c.dlv||{}).driver?ligne("Livreur", esc(c.dlv.driver)):""}${(c.dlv||{}).planned && !c.delivered?ligne("Prévue le", frDate(c.dlv.planned)):""}
         <div class="mg-f-s">Articles</div>${(o.lines||[]).map(l => { const p=G().pro.get(String(l.productId)), n=reste[l.productId]||0, court=T===null && p && n>0 && (+p.stock||0)<n; return `<div class="mg-l ${court?"court":""}"><span>${esc(l.name||(p&&p.name)||"Article")}${court?`<i>${+p.stock||0} en stock pour ${n} à livrer</i>`:""}</span><b>× ${+l.qty||0}</b></div>`; }).join("")}`;
     } else if(r.k==="cli"){
       const L=ouvertesDe(o.id), du=voitMontants() ? L.reduce((a,x) => a+DistriviaCalcul.orderDue(x), 0) : null;
