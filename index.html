@@ -1054,6 +1054,12 @@ td.num,th.num{white-space:nowrap;}
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="design/dessins.js"></script>
+<script src="design/scenes.js"></script>
+<script src="design/vivant.js"></script>
+<script>
+/* Décor absent (coupure pendant une mise à jour) : l'application s'ouvre quand même, avec l'accueil simple */
+if(!window.SCENES || !window.VIE) window.VIE={ bande:tel=>`<div class="${tel?"m-hero":"hm-band"}"><div class="hm-t"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}</div>${ART.bande()}</div>`, connexion:()=>({ st:"", h:ART.quai() }), apres(){}, annuaire:null, podium:()=>"" };
+</script>
 <script src="base/lecture.js"></script>
 <script src="partage/distrivia-ecoute.js"></script>
 <script src="messagerie/messagerie.js"></script>
@@ -1569,11 +1575,12 @@ function isOnline(id){ return (Date.now()-presOf(id).at)<180000; }
 function statusOf(id){ return isOnline(id) ? presOf(id).status : "away"; }
 function statusDotClass(id){ const s=statusOf(id); return isOnline(id) ? s : "off"; }
 function vLogin(){
+  const d=VIE.connexion();
   return `<div class="cx">
-    <div class="lg-marque">
+    <div class="lg-marque${d.st?" ciel":""}" style="${d.st}">
       <div class="lg-logo"><span class="wm">DISTRIVIA</span><i></i><span class="lg-sub">WORKSPACE</span></div>
       <p class="lg-acc">Toute l'équipe,<br>au même endroit.</p>
-      ${ART.quai()}
+      ${d.h}
     </div>
     <div class="lg-cote"><div class="lg-form">
       <h1>Se connecter</h1>
@@ -1882,7 +1889,7 @@ function renderMobile(){
   const tb=el("top-bell-badge"); if(tb){ const n=computeNotifications().length; if(n>0){ tb.textContent=n; tb.style.display=""; } else tb.style.display="none"; }
 }
 function vMobileHome(){
-  return `<div class="m-hero"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}${ART.bande()}</div>
+  return `${VIE.bande(true)}
   <div class="m-corps">${PE.panneau()}${NV.panneau()}${tuiles()}${RP.panneau()}${pTaches(4)}${pValider()}${PJ.panneau()}${wsAlertsPanel(4)}${pAnnonces()}${pObjectifs()}${pActivite(4)}</div>`;
 }
 function bindMobileHome(){ bindHomeQuick(); }
@@ -1986,6 +1993,7 @@ function renderMain(){
   PE.pastille();
   RP.passer();                                                       // met aussi les compteurs à jour
   if(isMobile() && view!=="home" && view!=="messages") adapterMobile(c);
+  VIE.apres(c);
 }
 
 /* ============ MODALE ============ */
@@ -2064,7 +2072,7 @@ function pActivite(max){
   const L=buildActivityFeed().slice(0,max); return L.length?`<section class="panel"><h3>Activité de l'équipe <button class="lien" onclick="goView('feed')">Tout voir</button></h3>${feedItemsHTML(L)}</section>`:"";
 }
 function vHome(){
-  return `<div class="hm-band"><div class="hm-t"><h2>${salut()}, ${esc(session.name.split(" ")[0])}</h2><p>${resumeJour()}</p>${boutonPointer()}</div>${ART.bande()}</div>
+  return `${VIE.bande()}
   ${PE.panneau()}${NV.panneau()}${tuiles()}
   <div class="hm-g"><div>${RP.panneau()}${pTaches(6)}${pValider()}${webSalesPanel()}${pActivite(6)}</div><div>${wsAlertsPanel(5)}${PJ.panneau()}${pAnnonces()}${pObjectifs()}</div></div>`;
 }
@@ -2537,7 +2545,7 @@ function tableauTaches(L){
       const items = L.filter(tk=>(tk.status||"todo")===st).sort((a,b)=>(a.due||"9")<(b.due||"9")?-1:1);
       return `<div class="kcol" data-col="${st}">
         <h4>${label} <span class="ct">${items.length}</span></h4>
-        ${items.map(tk=>taskCard(tk)).join("")||`<div class="k-rien">${st==="todo"?"Rien à faire ici.":st==="doing"?"Rien en cours.":"Rien de terminé."}</div>`}
+        ${items.map(tk=>taskCard(tk)).join("")||`<div class="k-rien">${ART.draw("bloc")}${st==="todo"?"Rien à faire ici.":st==="doing"?"Rien en cours.":"Rien de terminé."}</div>`}
       </div>`;
     }).join("")}
   </div>`;
@@ -2852,6 +2860,7 @@ function bindLeave(){
 
 /* ============ ANNUAIRE ============ */
 function vTeam(){
+  if(VIE.annuaire) return VIE.annuaire();
   const online=id=>isOnline(id);
   const list=users.filter(u=>u.active!==false);
   return `<div class="grid g3">
@@ -3043,6 +3052,7 @@ function vPerformance(){
   </div>
   <div class="panel"><h3>${icon("target")} Classement de l'équipe</h3>
     <p class="muted" style="font-size:12px;margin-bottom:10px">Score = tâches terminées, délais tenus, participation. Un petit esprit d'équipe pour avancer ensemble.</p>
+    ${VIE.podium(stats)}
     ${stats.map((s,i)=>`<div class="rank-row">
       <div class="rank-pos ${i===0?'g1':i===1?'g2':i===2?'g3':''}">${i+1}</div>
       <div class="avatar ${teinte(s.u.name)}">${initials(s.u.name)}</div>
@@ -3050,7 +3060,7 @@ function vPerformance(){
         <div style="font-weight:600">${esc(s.u.name)}${s.u.id===session.userId?' <span class="muted" style="font-weight:400;font-size:12px">(vous)</span>':''}</div>
         <div class="muted" style="font-size:12px">${s.done} terminées · ${s.rate}% dans les délais · ${s.active} en cours · ${s.msgs} messages</div>
       </div>
-      <div style="text-align:right"><div style="font-weight:600;color:var(--ds-info);font-size:18px">${s.score}</div><div class="muted" style="font-size:12px">points</div></div>
+      <div style="text-align:right"><div style="font-weight:600;color:var(--ds-info);font-size:18px">${s.score}</div><div class="muted" style="font-size:12px">${s.score>1?"points":"point"}</div></div>
     </div>`).join("")}
   </div>`;
 }
